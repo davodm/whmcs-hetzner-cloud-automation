@@ -449,8 +449,7 @@ function hetznercloud_DestroyResources($params)
 
     // Floating IPs
     foreach (hetznercloud_Collection($params, 'floating_ips', 'floating_ips', ['label_selector' => $selector])['items'] as $ip) {
-        hetznercloud_Request($params, 'POST', "floating_ips/{$ip['id']}/actions/unassign");
-        $delete = hetznercloud_Request($params, 'DELETE', "floating_ips/{$ip['id']}");
+        $delete = hetznercloud_RemoveFloatingIp($params, $ip['id']);
         if (!$delete['success']) {
             $errors[] = 'floating ip ' . $ip['id'] . ': ' . $delete['message'];
         }
@@ -1246,16 +1245,45 @@ function hetznercloud_DeleteFloatingIp($params, $ipId)
         return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
     }
 
-    hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/unassign");
-    $response = hetznercloud_Request($params, 'DELETE', "floating_ips/{$ipId}");
+    $removed = hetznercloud_RemoveFloatingIp($params, $ipId);
 
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
+    if (!$removed['success']) {
+        return $removed;
     }
 
     hetznercloud_UntrackResource('floating_ip', $ipId);
 
     return hetznercloud_Ok(hetznercloud_L('success'));
+}
+
+/**
+ * Unassign a floating IP and wait for Hetzner to finish before deleting it.
+ *
+ * Since May 2026 DELETE on an assigned IP fails with must_be_unassigned, and
+ * unassign is asynchronous, so firing both back to back races.
+ */
+function hetznercloud_RemoveFloatingIp($params, $ipId)
+{
+    $unassign = hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/unassign");
+
+    if (!$unassign['success']) {
+        return hetznercloud_Fail($unassign['message']);
+    }
+
+    $actionId = $unassign['data']['action']['id'] ?? null;
+
+    if ($actionId && !hetznercloud_WaitAction($params, $actionId, 60)) {
+        return hetznercloud_Fail('Floating IP ' . $ipId . ' did not finish unassigning in time.');
+    }
+
+    $delete = hetznercloud_Request($params, 'DELETE', "floating_ips/{$ipId}");
+
+    // Already gone counts as removed.
+    if (!$delete['success'] && $delete['code'] !== 404) {
+        return hetznercloud_Fail($delete['message']);
+    }
+
+    return hetznercloud_Ok();
 }
 
 function hetznercloud_AssignFloatingIp($params, $ipId, $assign = true)

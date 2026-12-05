@@ -1,0 +1,1 @@
+{"version":2,"defects":[],"times":{"ApiClientTest::testSuccessfulGetReturnsData":0,"ApiClientTest::testApiErrorMessageIsSurfaced":0,"FloatingIpDeleteTest::testDeleteWaitsForUnassignActionBeforeDeleting":0.001,"FloatingIpDeleteTest::testDeleteIsNotAttemptedWhenUnassignFails":0}}
