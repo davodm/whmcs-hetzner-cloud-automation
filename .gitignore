@@ -5,9 +5,10 @@ modules/servers/hetznercloud/cache/
 modules.zip
 *.zip
 
-# Local-only
+# Local secrets, WHMCS install and dev tooling
 .env
 whmcs/
 vendor/
 .cache/
 .phpunit.result.cache
+.phpunit.cache/
