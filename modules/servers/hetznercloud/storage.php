@@ -176,6 +176,7 @@ function hetznercloud_InstallTables()
         }
 
         \LastWall\HetznerCloud\Queue\Queue::install();
+        \LastWall\HetznerCloud\Sync\PriceSync::install();
 
         $done = true;
     } catch (\Exception $e) {

@@ -14,9 +14,10 @@ add_hook('AfterCronJob', 1, function () {
     hetznercloud_RunQueue();
 });
 
-// Once a day: compare WHMCS with Hetzner and report drift.
+// Once a day: compare WHMCS with Hetzner, then sync prices and catalog.
 add_hook('DailyCronJob', 1, function () {
     require_once __DIR__ . '/hetznercloud.php';
 
     hetznercloud_DailyReconcile();
+    hetznercloud_DailySync();
 });

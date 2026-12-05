@@ -274,6 +274,65 @@ function hetznercloud_DailyReconcile()
 }
 
 /**
+ * Sync WHMCS prices with Hetzner's list. $apply=false only reports.
+ */
+function hetznercloud_SyncPrices($apply = false)
+{
+    hetznercloud_InstallTables();
+    \LastWall\HetznerCloud\Catalog\Cache::clear();
+
+    $maxPct = (float) hetznercloud_Setting('price_apply_max_pct', 25);
+
+    return (new \LastWall\HetznerCloud\Sync\PriceSync(hetznercloud_Catalog()))->run((bool) $apply, $maxPct);
+}
+
+/**
+ * Refresh the catalog and stop offering retired items. $addNew also adds
+ * newly listed plans/images to every product's configurable options.
+ */
+function hetznercloud_SyncCatalog($apply = false, $addNew = false)
+{
+    hetznercloud_InstallTables();
+    \LastWall\HetznerCloud\Catalog\Cache::clear();
+
+    $report = (new \LastWall\HetznerCloud\Sync\CatalogSync(hetznercloud_Catalog()))->run((bool) $apply);
+
+    if ($report['ok'] && $apply && $addNew) {
+        foreach (hetznercloud_ModuleProducts() as $product) {
+            hetznercloud_GenerateConfigOptions((int) $product->id);
+        }
+    }
+
+    return $report;
+}
+
+/**
+ * Daily: log what changed so an administrator notices without opening the addon.
+ */
+function hetznercloud_DailySync()
+{
+    $prices = hetznercloud_SyncPrices(hetznercloud_Setting('price_sync_auto', '') === 'on');
+    $alertPct = (float) hetznercloud_Setting('price_alert_pct', 10);
+
+    foreach ($prices['changes'] as $change) {
+        if (abs($change['pct']) >= $alertPct || $change['held']) {
+            logActivity(sprintf(
+                'Hetzner Cloud: price of %s moved %+.1f%% (%.2f -> %.2f EUR net)%s.',
+                $change['key'], $change['pct'], $change['old'], $change['new'],
+                $change['applied'] ? ', WHMCS prices updated' : ($change['held'] ? ', held for review' : ', not applied')
+            ));
+        }
+    }
+
+    $catalog = hetznercloud_SyncCatalog(true);
+    foreach ($catalog['removed'] as $kind => $names) {
+        logActivity("Hetzner Cloud: retired {$kind}: " . implode(', ', $names) . '. Hidden from new orders.');
+    }
+
+    hetznercloud_SetSetting('last_sync', json_encode(['at' => time(), 'prices' => $prices, 'catalog' => $catalog]));
+}
+
+/**
  * Floating IPs of one WHMCS service.
  */
 function hetznercloud_FloatingIps($params)

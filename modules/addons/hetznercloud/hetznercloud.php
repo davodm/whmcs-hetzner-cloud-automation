@@ -73,6 +73,26 @@ function hetznercloud_config()
                 'Default' => '',
                 'Description' => 'Power off suspended servers that are running and queue cleanup for terminated services. Off = report only.',
             ],
+            'price_sync_auto' => [
+                'FriendlyName' => 'Apply Hetzner price changes automatically',
+                'Type' => 'yesno',
+                'Default' => '',
+                'Description' => 'Daily: when Hetzner changes a price, scale the matching WHMCS prices by the same ratio. Off = report only.',
+            ],
+            'price_alert_pct' => [
+                'FriendlyName' => 'Price alert threshold (%)',
+                'Type' => 'text',
+                'Size' => '5',
+                'Default' => '10',
+                'Description' => 'Log an activity entry when a Hetzner price moves by at least this much.',
+            ],
+            'price_apply_max_pct' => [
+                'FriendlyName' => 'Largest automatic price change (%)',
+                'Type' => 'text',
+                'Size' => '5',
+                'Default' => '25',
+                'Description' => 'A bigger change is never applied automatically and waits for you.',
+            ],
             'poll_interval' => [
                 'FriendlyName' => 'Status refresh (seconds)',
                 'Type' => 'text',
@@ -288,6 +308,16 @@ function hetznercloud_AddonActions($tab)
                 : 'Reconcile failed: ' . $report['error']];
             break;
 
+        case 'sync_prices':
+            $report = hetznercloud_SyncPrices(!empty($_POST['apply']));
+            $notices[] = hetznercloud_PriceSyncNotice($report, !empty($_POST['apply']));
+            break;
+
+        case 'sync_catalog':
+            $report = hetznercloud_SyncCatalog(!empty($_POST['apply']), !empty($_POST['add_new']));
+            $notices[] = hetznercloud_CatalogSyncNotice($report, !empty($_POST['apply']));
+            break;
+
         case 'clear_cache':
             $count = hetznercloud_ClearCache();
             $notices[] = ['success', "Cleared {$count} cached API responses."];
@@ -401,6 +431,7 @@ function hetznercloud_AddonTabStatus($token)
 
     hetznercloud_AddonQueueCard($token);
     hetznercloud_AddonReconcileCard($token);
+    hetznercloud_AddonSyncCard($token);
 
     /* Maintenance ------------------------------------------------------ */
 
@@ -467,6 +498,66 @@ function hetznercloud_AddonQueueCard($token)
     }
 
     echo '<p style="margin-top:12px">' . hetznercloud_AddonForm('run_queue', $token, 'Run queue now') . '</p></div>';
+}
+
+function hetznercloud_PriceSyncNotice(array $report, $applied)
+{
+    if (!$report['ok']) {
+        return ['error', 'Could not read the Hetzner price list.'];
+    }
+    if ($report['baseline']) {
+        return ['success', $applied ? 'Recorded current Hetzner prices as the baseline.' : 'No baseline yet. Run "Apply" once to record current prices.'];
+    }
+    if (!$report['changes']) {
+        return ['success', 'Hetzner prices have not changed.'];
+    }
+
+    $lines = [];
+    foreach ($report['changes'] as $change) {
+        $lines[] = sprintf('%s %.2f -> %.2f (%+.1f%%)%s', $change['key'], $change['old'], $change['new'], $change['pct'],
+            $change['applied'] ? ' applied' : ($change['held'] ? ' held: over the automatic limit' : ''));
+    }
+
+    return ['success', ($applied ? 'Applied. ' : 'Dry run, nothing written. ') . implode('; ', $lines)];
+}
+
+function hetznercloud_CatalogSyncNotice(array $report, $applied)
+{
+    if (!$report['ok']) {
+        return ['error', 'Could not read the Hetzner catalog, nothing was changed.'];
+    }
+
+    $parts = [];
+    foreach (['added', 'removed'] as $way) {
+        foreach ($report[$way] as $kind => $names) {
+            $parts[] = $way . ' ' . $kind . ': ' . implode(', ', $names);
+        }
+    }
+
+    return ['success', ($applied ? 'Applied (' . $report['hidden'] . ' hidden). ' : 'Dry run. ')
+        . ($parts ? implode('; ', $parts) : 'Catalog unchanged since last sync.')];
+}
+
+function hetznercloud_AddonSyncCard($token)
+{
+    $url = hetznercloud_E(hetznercloud_AddonUrl('status', 'sync_prices'));
+    $catalogUrl = hetznercloud_E(hetznercloud_AddonUrl('status', 'sync_catalog'));
+    $last = json_decode((string) hetznercloud_Setting('last_sync', ''), true);
+    $csrf = '<input type="hidden" name="token" value="' . hetznercloud_E($token) . '">';
+
+    echo '<div class="hc-card"><h3>Price and catalog sync</h3>'
+        . '<p class="hc-muted">Prices come from Hetzner\'s net price list. When one changes, matching WHMCS prices are '
+        . 'scaled by the same ratio so your markup is kept. Retired plans, locations and images are hidden from new '
+        . 'orders; existing services are untouched. Runs daily; dry run shows the result without writing.</p>'
+        . ($last ? '<p class="hc-muted">Last daily sync ' . hetznercloud_E(date('Y-m-d H:i', (int) $last['at'])) . '</p>' : '')
+        . '<form method="post" action="' . $url . '" class="hc-inline">' . $csrf
+        . '<button class="hc-btn hc-btn--sm" type="submit">Prices: dry run</button> '
+        . '<button class="hc-btn hc-btn--sm hc-btn--accent" type="submit" name="apply" value="1">Prices: apply</button></form>'
+        . '<form method="post" action="' . $catalogUrl . '" class="hc-inline" style="margin-top:10px">' . $csrf
+        . '<label class="hc-check"><input type="checkbox" name="add_new" value="1"> also add new plans and images to products</label>'
+        . '<button class="hc-btn hc-btn--sm" type="submit">Catalog: dry run</button> '
+        . '<button class="hc-btn hc-btn--sm hc-btn--accent" type="submit" name="apply" value="1">Catalog: apply</button></form>'
+        . '</div>';
 }
 
 function hetznercloud_AddonReconcileCard($token)
