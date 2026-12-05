@@ -12,6 +12,8 @@
 - `ReconcileAddons` handles `both` floating protocol and downgrades.
 - `ChangePackage` refuses irreversible disk downgrades and unavailable types, always restores power state.
 - Suspended services cannot power on from the client area.
+- Server token is stored plain in `tblservers.accesshash` (WHMCS hands it to modules undecrypted); legacy encrypted rows still work.
+- Out-of-stock create fails with a clear message, writes an Activity Log entry, and never switches location.
 - Removed `curl_close()` (deprecated in PHP 8.5).
 
 ### Added

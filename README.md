@@ -214,8 +214,11 @@ Safe to press twice — a plan that already has a product for the same type and 
 > hidden the next time setup runs. For a single multi-plan product, leave **Server Type** blank in the
 > module settings — setup then offers the picker and prices every entry from the Hetzner list.
 
-Prices come from Hetzner in **gross EUR** and are written into your default currency **without
-conversion** — review them if you do not bill in EUR.
+Prices come from Hetzner as **net EUR** (per location, before tax) and are converted into every WHMCS
+currency with the rates in **Setup → Payments → Currencies**. Add an **EUR** currency with its exchange
+rate first: without one the module cannot convert and writes the EUR figure 1:1 into your default
+currency (the addon warns about this). Prices are set once, so later rate changes in WHMCS do not move
+them; use WHMCS's own "Update Prices" tool or the price sync for that.
 
 ### 5. Or build a product by hand
 
@@ -433,7 +436,7 @@ The API token is wrong or blocked. Re-paste it in **Addons → Hetzner Cloud →
 
 **"Hetzner API returned HTTP 400"**
 The token was sent but was not a usable string — usually a paste that carried a line break, or an
-access hash stored in a form WHMCS could not decrypt. Re-paste it; the *Stored token* column tells you
+access hash that is not a plain token. Re-paste it; the *Stored token* column tells you
 whether the saved value has the right shape. HTTP 401 or 403 means the token itself is wrong or lacks
 Read & Write permission.
 

@@ -782,8 +782,10 @@ function hetznercloud_AddonTabCreate($token)
     $groups = hetznercloud_ProductGroups();
 
     $currency = '';
+    $hasEur = false;
     try {
         $currency = (string) Capsule::table('tblcurrencies')->where('default', 1)->value('code');
+        $hasEur = Capsule::table('tblcurrencies')->where('code', 'EUR')->exists();
     } catch (\Exception $e) {
         $currency = '';
     }
@@ -872,6 +874,12 @@ function hetznercloud_AddonTabCreate($token)
             ? ', converted into each WHMCS currency with its configured rate (default ' . hetznercloud_E($currency) . ')'
             : '')
         . '.</span></p>';
+
+    if ($currency && strtoupper($currency) !== 'EUR' && !$hasEur) {
+        echo '<div class="hc-note hc-note--bad" style="margin-top:12px">WHMCS has no EUR currency, so Hetzner EUR prices are '
+            . 'written into ' . hetznercloud_E($currency) . ' <strong>1:1 with no conversion</strong>. Add EUR under '
+            . 'Setup &rarr; Payments &rarr; Currencies (with its exchange rate) before creating products.</div>';
+    }
 
     echo '</form></div>';
 

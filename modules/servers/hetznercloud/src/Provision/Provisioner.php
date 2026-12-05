@@ -69,7 +69,18 @@ final class Provisioner
         $response = $this->client->request('POST', 'servers', $body);
 
         if (!$response['success']) {
-            return Result::fail((string) $response['message']);
+            // No automatic move to another location: the customer paid for this one.
+            // The order stays unprovisioned and the admin decides (retry, move, refund).
+            $stock = in_array($response['error_code'] ?? '', ['resource_unavailable', 'placement_error'], true);
+            $message = $stock
+                ? "Hetzner has no capacity for {$options['type']} in {$options['location']} right now: " . $response['message']
+                : (string) $response['message'];
+
+            if (function_exists('logActivity')) {
+                logActivity("Hetzner Cloud: create failed for service #{$this->serviceId()} - {$message}. Retry later, change the location, or refund the order.");
+            }
+
+            return Result::fail($message);
         }
 
         $server = $response['data']['server'] ?? [];

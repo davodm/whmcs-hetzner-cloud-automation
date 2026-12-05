@@ -27,6 +27,14 @@ Every resource is labelled `whmcs=true`, `whmcs_service=<id>`. Labels at Hetzner
 - `terminate`: retry of the verified cleanup after a failed `TerminateAccount`.
 - Terminal failure writes to the Activity Log and Module Log.
 
+## Failure policy
+
+No automatic location fallback: the customer bought a specific location. A failed create (including `resource_unavailable`) returns `Error: ...` to WHMCS, logs to the Activity Log, and leaves the service Pending for the admin to retry, relocate or refund. Auto-refund is deliberately not done by the module.
+
+## Currency
+
+Hetzner prices are net EUR. `hetznercloud_ConvertEur()` converts into every `tblcurrencies` row using the EUR row's rate; without an EUR row the figure is written 1:1 (the addon warns). Prices are written once; `PriceSync` rescales by ratio afterwards, so markup survives.
+
 ## Terminate order
 
 Unassign floating IPs and wait, detach volumes/firewalls/networks, delete labelled extras, list again to verify none remain, delete the server. Any leftover returns an error so WHMCS keeps the service.

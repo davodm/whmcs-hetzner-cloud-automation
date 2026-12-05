@@ -42,4 +42,19 @@ final class AvailabilityTest extends TestCase
 
         $this->assertNull(hetznercloud_TypeAvailable($this->params, 'cx22', 'fsn1'));
     }
+
+    public function testOutOfStockFailsWithoutTryingAnotherLocation(): void
+    {
+        $this->api->on('GET server_types', $this->catalog());
+        $this->api->on('POST servers', [412, ['error' => ['code' => 'resource_unavailable', 'message' => 'no capacity']]]);
+        $params = ['configoption3' => 'fsn1', 'auto_setup' => 'off'] + $this->params;
+
+        $result = hetznercloud_Provision($params);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('no capacity for', $result['message']);
+        $posts = array_values(array_filter($this->api->calls, fn ($c) => $c['method'] === 'POST'));
+        $this->assertCount(1, $posts);
+        $this->assertSame('fsn1', $posts[0]['body']['location']);
+    }
 }
