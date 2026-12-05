@@ -23,5 +23,7 @@
 - IPv6-only products, Primary IP management, floating IP sync.
 - PHPUnit suite, PHPStan level 8, GitHub Actions CI (PHP 8.2/8.3/8.4), Docker WHMCS 9.0.9 stack, live smoke script.
 
+- Addon settings `vat_pct` (unreclaimable Hetzner VAT added to cost) and `eur_rate` (fallback rate when WHMCS has no EUR currency).
+
 ### Changed
 - PHP floor is 8.2.

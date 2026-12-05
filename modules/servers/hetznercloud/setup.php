@@ -367,16 +367,22 @@ function hetznercloud_FloatingIpCost($params = [], $location = null)
 }
 
 /**
- * Convert a Hetzner EUR amount into every WHMCS currency.
+ * Convert a Hetzner net EUR amount into every WHMCS currency.
+ *
+ * Cost basis: net EUR plus the VAT percentage the admin says Hetzner charges
+ * them and they cannot reclaim (addon setting vat_pct, default 0).
  *
  * WHMCS stores each currency's rate relative to the default currency. EUR is
- * found in tblcurrencies; when it is not configured, the default currency is
- * assumed to be EUR.
+ * taken from tblcurrencies; without an EUR row the addon setting eur_rate
+ * (1 EUR = N default currency) is used; without that the default currency is
+ * assumed to be EUR and the amount is written 1:1.
  *
  * @return array<int,float> currency id => amount
  */
 function hetznercloud_ConvertEur($eur)
 {
+    $eur *= 1 + max(0.0, (float) hetznercloud_Setting('vat_pct', 0)) / 100;
+
     $currencies = Capsule::table('tblcurrencies')->get(['id', 'code', 'rate', 'default']);
 
     if (!count($currencies)) {
@@ -384,10 +390,17 @@ function hetznercloud_ConvertEur($eur)
     }
 
     $eurRate = 1.0;
+    $found = false;
     foreach ($currencies as $currency) {
         if (strtoupper((string) $currency->code) === 'EUR' && (float) $currency->rate > 0) {
             $eurRate = (float) $currency->rate;
+            $found = true;
         }
+    }
+
+    $manual = (float) hetznercloud_Setting('eur_rate', 0);
+    if (!$found && $manual > 0) {
+        $eurRate = 1 / $manual;
     }
 
     $amounts = [];

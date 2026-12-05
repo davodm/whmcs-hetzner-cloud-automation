@@ -93,6 +93,20 @@ function hetznercloud_config()
                 'Default' => '25',
                 'Description' => 'A bigger change is never applied automatically and waits for you.',
             ],
+            'vat_pct' => [
+                'FriendlyName' => 'VAT you pay Hetzner (%)',
+                'Type' => 'text',
+                'Size' => '5',
+                'Default' => '0',
+                'Description' => 'Only if you cannot reclaim it. Added to Hetzner net prices as your cost before your own markup. 0 = none (reverse charge, or reclaimable).',
+            ],
+            'eur_rate' => [
+                'FriendlyName' => 'EUR exchange rate',
+                'Type' => 'text',
+                'Size' => '8',
+                'Default' => '',
+                'Description' => '1 EUR = how many units of your default WHMCS currency. Used only when WHMCS has no EUR currency. Empty = treat the default currency as EUR.',
+            ],
             'poll_interval' => [
                 'FriendlyName' => 'Status refresh (seconds)',
                 'Type' => 'text',
@@ -875,10 +889,14 @@ function hetznercloud_AddonTabCreate($token)
             : '')
         . '.</span></p>';
 
-    if ($currency && strtoupper($currency) !== 'EUR' && !$hasEur) {
-        echo '<div class="hc-note hc-note--bad" style="margin-top:12px">WHMCS has no EUR currency, so Hetzner EUR prices are '
-            . 'written into ' . hetznercloud_E($currency) . ' <strong>1:1 with no conversion</strong>. Add EUR under '
-            . 'Setup &rarr; Payments &rarr; Currencies (with its exchange rate) before creating products.</div>';
+    if ($currency && strtoupper($currency) !== 'EUR' && !$hasEur && (float) hetznercloud_Setting('eur_rate', 0) <= 0) {
+        echo '<div class="hc-note hc-note--bad" style="margin-top:12px">WHMCS has no EUR currency and no EUR exchange rate is set, so Hetzner EUR prices are '
+            . 'written into ' . hetznercloud_E($currency) . ' <strong>1:1 with no conversion</strong>. Set <em>EUR exchange rate</em> '
+            . 'in the addon configuration (or add EUR under Setup &rarr; Payments &rarr; Currencies) before creating products.</div>';
+    }
+    if ((float) hetznercloud_Setting('vat_pct', 0) > 0) {
+        echo '<p class="hc-muted" style="margin-top:8px">Your Hetzner VAT of ' . hetznercloud_E((string) hetznercloud_Setting('vat_pct', 0))
+            . '% is added to these prices as cost.</p>';
     }
 
     echo '</form></div>';

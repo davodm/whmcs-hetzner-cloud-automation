@@ -66,4 +66,25 @@ final class PricingTest extends TestCase
 
         $this->assertSame([1 => 10.0, 2 => 11.0], hetznercloud_ConvertEur(10.0));
     }
+
+    public function testManualEurRateWhenNoEurCurrency(): void
+    {
+        Capsule::table('tblcurrencies')->delete();
+        Capsule::table('tblcurrencies')->insert([
+            ['id' => 1, 'code' => 'USD', 'rate' => 1, 'default' => 1],
+            ['id' => 2, 'code' => 'GBP', 'rate' => 0.8, 'default' => 0],
+        ]);
+        hetznercloud_SetSetting('eur_rate', '1.1');
+
+        $this->assertSame([1 => 11.0, 2 => 8.8], hetznercloud_ConvertEur(10.0));
+    }
+
+    public function testVatIsAddedToCost(): void
+    {
+        Capsule::table('tblcurrencies')->delete();
+        Capsule::table('tblcurrencies')->insert(['id' => 1, 'code' => 'EUR', 'rate' => 1, 'default' => 1]);
+        hetznercloud_SetSetting('vat_pct', '19');
+
+        $this->assertSame([1 => 11.9], hetznercloud_ConvertEur(10.0));
+    }
 }

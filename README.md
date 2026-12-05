@@ -216,8 +216,10 @@ Safe to press twice — a plan that already has a product for the same type and 
 
 Prices come from Hetzner as **net EUR** (per location, before tax) and are converted into every WHMCS
 currency with the rates in **Setup → Payments → Currencies**. Add an **EUR** currency with its exchange
-rate first: without one the module cannot convert and writes the EUR figure 1:1 into your default
-currency (the addon warns about this). Prices are set once, so later rate changes in WHMCS do not move
+rate first, or set **EUR exchange rate** in the addon configuration (used only when WHMCS has no EUR
+row; the module never adds a currency for you). With neither, the EUR figure is written 1:1 into your
+default currency and the addon warns. If Hetzner charges you VAT you cannot reclaim, set **VAT you pay
+Hetzner (%)**: it is added to the net price as your cost before your own markup. Prices are set once, so later rate changes in WHMCS do not move
 them; use WHMCS's own "Update Prices" tool or the price sync for that.
 
 ### 5. Or build a product by hand

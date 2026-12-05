@@ -33,7 +33,7 @@ No automatic location fallback: the customer bought a specific location. A faile
 
 ## Currency
 
-Hetzner prices are net EUR. `hetznercloud_ConvertEur()` converts into every `tblcurrencies` row using the EUR row's rate; without an EUR row the figure is written 1:1 (the addon warns). Prices are written once; `PriceSync` rescales by ratio afterwards, so markup survives.
+Hetzner prices are net EUR. `hetznercloud_ConvertEur()` converts into every `tblcurrencies` row using the EUR row's rate; without one, addon setting `eur_rate` is used, else 1:1 (the addon warns). Addon setting `vat_pct` multiplies the net cost first; `PriceSync` ratios are unaffected by it. Prices are written once; `PriceSync` rescales by ratio afterwards, so markup survives.
 
 ## Terminate order
 
