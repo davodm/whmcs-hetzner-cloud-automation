@@ -30,14 +30,14 @@ if (!defined('HETZNERCLOUD_API_BASE')) {
 /**
  * Resolve the Hetzner API token.
  *
- * WHMCS decrypts serveraccesshash before handing $params to module functions.
- * Outside of that flow (addon page, cron, console) we fall back to the first
+ * WHMCS hands serveraccesshash to module functions exactly as stored (plain text;
+ * only the server password column is encrypted). Outside of that flow (addon page, cron, console) we fall back to the first
  * enabled hetznercloud server entry.
  */
 function hetznercloud_Token($params = [])
 {
     if (!empty($params['serveraccesshash'])) {
-        return hetznercloud_CleanToken($params['serveraccesshash']);
+        return hetznercloud_UnlockToken($params['serveraccesshash']);
     }
 
     static $fallback = null;
@@ -77,8 +77,8 @@ function hetznercloud_ServerEntries()
 /**
  * Turn a stored access hash into a usable token.
  *
- * WHMCS normally stores it encrypted, but imported or hand-edited rows can hold
- * the plain token, and decrypt() hands back junk in that case. A Hetzner token
+ * WHMCS stores it as plain text, but rows saved by earlier module versions are
+ * encrypted, and decrypt() hands back junk for plain text. A Hetzner token
  * is 64 alphanumeric characters, which makes the two cases easy to tell apart.
  */
 function hetznercloud_UnlockToken($accessHash)

@@ -200,8 +200,26 @@ try {
 
     step('change type (keep disk)', function () use ($client, $sp): void {
         act($client, 'POST', "{$sp}/actions/poweroff");
-        act($client, 'POST', "{$sp}/actions/change_type", ['server_type' => 'cx33', 'upgrade_disk' => false]);
+        // Hetzner can lack capacity for a given type at placement time (412 resource_unavailable); try the next.
+        $last = '';
+        foreach (['cx33', 'cx43', 'cpx22', 'cpx32'] as $target) {
+            $r = $client->request('POST', "{$sp}/actions/change_type", ['server_type' => $target, 'upgrade_disk' => false]);
+            if ($r['success']) {
+                if (!$client->waitAction($r['data']['action']['id'], 180)) {
+                    throw new RuntimeException("change_type to {$target} did not finish");
+                }
+                echo "       changed to {$target}\n";
+                act($client, 'POST', "{$sp}/actions/poweron");
+
+                return;
+            }
+            $last = "{$target}: {$r['message']}";
+            if (($r['error_code'] ?? '') !== 'resource_unavailable') {
+                break;
+            }
+        }
         act($client, 'POST', "{$sp}/actions/poweron");
+        throw new RuntimeException($last);
     });
 
     step('suspend/unsuspend', function () use ($client, $sp): void {

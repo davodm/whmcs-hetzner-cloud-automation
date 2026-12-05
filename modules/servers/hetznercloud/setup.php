@@ -53,11 +53,7 @@ function hetznercloud_EnsureServerEntry($token, $name = 'Hetzner Cloud')
 
     try {
         $columns = array_flip(Capsule::schema()->getColumnListing('tblservers'));
-        $stored = hetznercloud_Encrypt($token);
-
-        if ($stored === null) {
-            return ['success' => false, 'message' => 'WHMCS encrypt() is unavailable, refusing to store the token in plain text.', 'serverid' => 0, 'groupid' => 0];
-        }
+        $stored = $token; // WHMCS passes accesshash to modules as stored, so it must be plain text
 
         $defaults = array_intersect_key([
             'name' => $name,
