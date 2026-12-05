@@ -293,13 +293,30 @@ function hetznercloud_ChangePackage($params)
         return 'success';
     }
 
-    $currentDisk = (int) ($server['server_type']['disk'] ?? 0);
-    $targetDisk = 0;
+    // Refuse before anything is powered off: a disk upgrade is irreversible, so
+    // a plan smaller than the server's disk can never be applied.
+    $location = $server['location']['name'] ?? $options['location'];
+    $target = null;
 
-    foreach (hetznercloud_ServerTypes($params) as $type) {
+    foreach (hetznercloud_ServerTypes($params, $location) as $type) {
         if ($type['name'] === $options['type']) {
-            $targetDisk = (int) $type['disk'];
+            $target = $type;
         }
+    }
+
+    if (!$target) {
+        if (hetznercloud_TypeAvailable($params, $options['type'], $location) === false) {
+            return "Error: server type {$options['type']} is not available in {$location}.";
+        }
+        // Catalogue unreachable: Hetzner itself still validates the request.
+    }
+
+    $currentDisk = (int) ($server['primary_disk_size'] ?? ($server['server_type']['disk'] ?? 0));
+    $targetDisk = $target ? (int) $target['disk'] : 0;
+
+    if ($target && $targetDisk < $currentDisk) {
+        return "Error: {$options['type']} has a {$targetDisk} GB disk but this server's disk is already "
+            . "{$currentDisk} GB (disk upgrades cannot be undone), so it cannot move to that plan.";
     }
 
     $result = hetznercloud_ChangeType($params, $options['type'], $targetDisk > $currentDisk);
