@@ -435,14 +435,14 @@ function hetznercloud_Summary($params, $options = null)
         'disk' => $type['disk'] ?? 0,
         'cpu_type' => $type['cpu_type'] ?? '',
         'architecture' => $type['architecture'] ?? 'x86',
-        // Older servers can come back without the city set; fall back through
-        // the other location fields so the panel never shows an empty "()".
-        'location' => $server['datacenter']['location']['city']
-            ?? $server['datacenter']['location']['description']
-            ?? $server['datacenter']['location']['name']
+        // Hetzner removed server.datacenter (July 2026); server.location replaces it.
+        // The city can be missing, so fall back through the other fields.
+        'location' => $server['location']['city']
+            ?? $server['location']['description']
+            ?? $server['location']['name']
             ?? '',
-        'country' => $server['datacenter']['location']['country'] ?? '',
-        'datacenter' => $server['datacenter']['name'] ?? '',
+        'country' => $server['location']['country'] ?? '',
+        'datacenter' => $server['location']['name'] ?? '',
         'created' => $server['created'] ?? '',
         'backups' => !empty($server['backup_window']),
         'backup_window' => $server['backup_window'] ?? '',
