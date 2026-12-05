@@ -564,32 +564,6 @@ function hetznercloud_Locations($params = [])
 }
 
 /**
- * Datacenters (needed to know which server types a location can actually run).
- */
-function hetznercloud_Datacenters($params = [])
-{
-    return hetznercloud_Cached('datacenters', 86400, function () use ($params) {
-        $result = hetznercloud_Collection($params, 'datacenters', 'datacenters');
-
-        if (!$result['success']) {
-            return [];
-        }
-
-        $datacenters = [];
-        foreach ($result['items'] as $dc) {
-            $datacenters[] = [
-                'id' => $dc['id'],
-                'name' => $dc['name'],
-                'location' => $dc['location']['name'] ?? '',
-                'available' => $dc['server_types']['available'] ?? [],
-            ];
-        }
-
-        return $datacenters;
-    });
-}
-
-/**
  * Public OS / app images.
  */
 function hetznercloud_Images($params = [])
