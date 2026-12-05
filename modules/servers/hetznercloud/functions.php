@@ -316,6 +316,10 @@ function hetznercloud_Provision($params)
     $labels = hetznercloud_Labels($params);
     $name = hetznercloud_BuildServerName($params, $options);
 
+    if (hetznercloud_TypeAvailable($params, $options['type'], $options['location']) === false) {
+        return hetznercloud_Fail("Server type {$options['type']} is not available in {$options['location']}.");
+    }
+
     $body = [
         'name' => $name,
         'server_type' => $options['type'],
