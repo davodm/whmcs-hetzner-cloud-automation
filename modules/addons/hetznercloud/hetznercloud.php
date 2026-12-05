@@ -61,6 +61,18 @@ function hetznercloud_config()
                 'Default' => 'on',
                 'Description' => 'Delete floating IPs, volumes, snapshots, firewalls, networks and SSH keys with the server.',
             ],
+            'async_create' => [
+                'FriendlyName' => 'Finish orders in the background',
+                'Type' => 'yesno',
+                'Default' => 'on',
+                'Description' => 'Create returns right after Hetzner accepts the server; backups, volumes and floating IPs are added by the cron queue.',
+            ],
+            'reconcile_repair' => [
+                'FriendlyName' => 'Daily reconcile may repair',
+                'Type' => 'yesno',
+                'Default' => '',
+                'Description' => 'Power off suspended servers that are running and queue cleanup for terminated services. Off = report only.',
+            ],
             'poll_interval' => [
                 'FriendlyName' => 'Status refresh (seconds)',
                 'Type' => 'text',
@@ -259,6 +271,23 @@ function hetznercloud_AddonActions($tab)
             }
             break;
 
+        case 'retry_job':
+            \LastWall\HetznerCloud\Queue\Queue::retry((int) ($_POST['job'] ?? 0));
+            $notices[] = ['success', 'Job queued for another try.'];
+            break;
+
+        case 'run_queue':
+            $stats = hetznercloud_RunQueue();
+            $notices[] = ['success', "Queue run: {$stats['done']} done, {$stats['retried']} retried, {$stats['failed']} failed."];
+            break;
+
+        case 'reconcile':
+            $report = hetznercloud_DailyReconcile();
+            $notices[] = [$report['ok'] ? 'success' : 'error', $report['ok']
+                ? 'Reconcile finished: ' . count($report['findings']) . ' finding(s).'
+                : 'Reconcile failed: ' . $report['error']];
+            break;
+
         case 'clear_cache':
             $count = hetznercloud_ClearCache();
             $notices[] = ['success', "Cleared {$count} cached API responses."];
@@ -370,6 +399,9 @@ function hetznercloud_AddonTabStatus($token)
             . 'API call.</p></div>';
     }
 
+    hetznercloud_AddonQueueCard($token);
+    hetznercloud_AddonReconcileCard($token);
+
     /* Maintenance ------------------------------------------------------ */
 
     echo '<div class="hc-card"><h3>Maintenance</h3>'
@@ -389,6 +421,85 @@ function hetznercloud_AddonTabStatus($token)
         echo '<span class="hc-chip">' . hetznercloud_E($language) . '</span> ';
     }
     echo '</div></div>';
+}
+
+function hetznercloud_AddonForm($action, $token, $label, array $hidden = [])
+{
+    $fields = '';
+    foreach ($hidden as $name => $value) {
+        $fields .= '<input type="hidden" name="' . hetznercloud_E($name) . '" value="' . hetznercloud_E($value) . '">';
+    }
+
+    return '<form method="post" style="display:inline" action="' . hetznercloud_E(hetznercloud_AddonUrl('status', $action)) . '">'
+        . '<input type="hidden" name="token" value="' . hetznercloud_E($token) . '">' . $fields
+        . '<button class="hc-btn hc-btn--sm" type="submit">' . hetznercloud_E($label) . '</button></form>';
+}
+
+function hetznercloud_AddonQueueCard($token)
+{
+    try {
+        $jobs = \LastWall\HetznerCloud\Queue\Queue::recent();
+    } catch (\Exception $e) {
+        return;
+    }
+
+    echo '<div class="hc-card"><h3>Background jobs</h3>'
+        . '<p class="hc-muted">Order finishing and terminate retries run on every WHMCS cron run. '
+        . 'Failed jobs stay here until retried.</p>';
+
+    if (!$jobs) {
+        echo '<div class="hc-empty">No pending or failed jobs.</div>';
+    } else {
+        echo '<div class="hc-table-wrap"><table class="hc-table"><thead><tr><th>#</th><th>Service</th><th>Type</th>'
+            . '<th>Status</th><th>Tries</th><th>Next run</th><th>Last error</th><th></th></tr></thead><tbody>';
+        foreach ($jobs as $job) {
+            echo '<tr><td>' . (int) $job->id . '</td><td>#' . (int) $job->service_id . '</td><td>'
+                . hetznercloud_E($job->type) . '</td><td><span class="hc-chip hc-chip--'
+                . ($job->status === 'failed' ? 'bad' : 'warn') . '">' . hetznercloud_E($job->status) . '</span></td><td>'
+                . (int) $job->attempts . '/' . (int) $job->max_attempts . '</td><td>'
+                . hetznercloud_E(date('Y-m-d H:i', (int) $job->run_at)) . '</td><td>'
+                . hetznercloud_E((string) $job->last_error) . '</td><td class="hc-right">'
+                . ($job->status === 'failed'
+                    ? hetznercloud_AddonForm('retry_job', $token, 'Retry', ['job' => $job->id]) : '')
+                . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    }
+
+    echo '<p style="margin-top:12px">' . hetznercloud_AddonForm('run_queue', $token, 'Run queue now') . '</p></div>';
+}
+
+function hetznercloud_AddonReconcileCard($token)
+{
+    $report = json_decode((string) hetznercloud_Setting('last_reconcile', ''), true);
+
+    echo '<div class="hc-card"><h3>Reconcile</h3>'
+        . '<p class="hc-muted">Daily check of WHMCS services against Hetzner: running servers of suspended services, '
+        . 'leftovers of terminated services, and active services whose server is gone.</p>';
+
+    if (!is_array($report)) {
+        echo '<div class="hc-empty">No reconcile has run yet.</div>';
+    } else {
+        echo '<p class="hc-muted">Last run ' . hetznercloud_E(date('Y-m-d H:i', (int) $report['at']))
+            . ($report['repair'] ? ' (repair on)' : ' (report only)') . '</p>';
+
+        if (!$report['ok']) {
+            echo '<div class="hc-note hc-note--bad">' . hetznercloud_E($report['error']) . '</div>';
+        } elseif (!$report['findings']) {
+            echo '<div class="hc-note hc-note--ok">Everything matches.</div>';
+        } else {
+            echo '<div class="hc-table-wrap"><table class="hc-table"><thead><tr><th>Service</th><th>Finding</th>'
+                . '<th>Detail</th><th>Fixed</th></tr></thead><tbody>';
+            foreach ($report['findings'] as $finding) {
+                echo '<tr><td>#' . (int) $finding['service'] . '</td><td>' . hetznercloud_E($finding['kind'])
+                    . '</td><td>' . hetznercloud_E($finding['detail']) . '</td><td>'
+                    . ($finding['fixed'] ? 'yes' : 'no') . '</td></tr>';
+            }
+            echo '</tbody></table></div>';
+        }
+    }
+
+    echo '<p style="margin-top:12px">' . hetznercloud_AddonForm('reconcile', $token, 'Reconcile now') . '</p></div>';
 }
 
 function hetznercloud_StatCard($label, $value, $tone = '')

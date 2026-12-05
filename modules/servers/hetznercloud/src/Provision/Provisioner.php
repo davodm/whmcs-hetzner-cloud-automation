@@ -6,6 +6,7 @@ namespace LastWall\HetznerCloud\Provision;
 
 use LastWall\HetznerCloud\Api\Client;
 use LastWall\HetznerCloud\Catalog\Catalog;
+use LastWall\HetznerCloud\Queue\Queue;
 use LastWall\HetznerCloud\Resources\FloatingIps;
 use LastWall\HetznerCloud\Resources\Owned;
 use LastWall\HetznerCloud\Resources\SshKeys;
@@ -92,18 +93,61 @@ final class Provisioner
 
         Services::update($this->serviceId(), $update, 'Provision/SaveService');
 
-        // Wait for the create action so follow-up calls are not rejected as "locked".
-        if (!empty($response['data']['action']['id'])) {
-            $this->client->waitAction($response['data']['action']['id'], 120);
+        $actionId = (int) ($response['data']['action']['id'] ?? 0);
+
+        // Waiting for readiness and building extras can take minutes; WHMCS
+        // should not hold the order request open for that. The worker does it.
+        if (Settings::get('async_create', 'on') === 'on') {
+            Queue::enqueue($this->serviceId(), 'finish_create', [
+                'params' => self::jobParams($this->params, (int) $serverId),
+                'action_id' => $actionId,
+                'options' => $options,
+            ]);
+
+            return Result::ok('Server created, finishing in background', ['server' => $server, 'warnings' => []]);
         }
 
-        $warnings = $this->createExtras((int) $serverId, $options);
+        $warnings = $this->finishCreate($actionId, $options);
+
+        return Result::ok('Server created', ['server' => $server, 'warnings' => $warnings]);
+    }
+
+    /**
+     * Wait for the create action, then add backups, volume and floating IPs.
+     *
+     * @param array<string,mixed> $options
+     * @return list<string> warnings
+     */
+    public function finishCreate(int $actionId, array $options): array
+    {
+        // Follow-up calls are rejected as "locked" until the create action ends.
+        if ($actionId) {
+            $this->client->waitAction($actionId, 120);
+        }
+
+        $warnings = $this->createExtras((int) Services::serverId($this->params), $options);
 
         if ($warnings) {
             Env::log('Provision/Warnings', $this->serviceId(), $warnings);
         }
 
-        return Result::ok('Server created', ['server' => $server, 'warnings' => $warnings]);
+        return $warnings;
+    }
+
+    /**
+     * The slice of WHMCS params a worker needs to act for a service later.
+     *
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    public static function jobParams(array $params, int $serverId): array
+    {
+        return [
+            'serviceid' => (int) ($params['serviceid'] ?? 0),
+            'pid' => (int) ($params['pid'] ?? 0),
+            'clientsdetails' => ['userid' => $params['clientsdetails']['userid'] ?? 0],
+            'customfields' => ['serverID' => $serverId],
+        ];
     }
 
     /**
@@ -191,6 +235,7 @@ final class Provisioner
 
             if ($errors || $remaining) {
                 Env::log('TerminateAccount/Cleanup', $this->serviceId(), ['errors' => $errors, 'remaining' => $remaining]);
+                $this->retryTerminateLater($serverId);
 
                 return 'Error: cleanup incomplete, server kept. ' . implode('; ', array_merge($errors, $remaining));
             }
@@ -199,6 +244,8 @@ final class Provisioner
         $response = $this->client->request('DELETE', "servers/{$serverId}");
 
         if (!$response['success'] && $response['code'] !== 404) {
+            $this->retryTerminateLater($serverId);
+
             return 'Error: ' . $response['message'];
         }
 
@@ -206,6 +253,15 @@ final class Provisioner
         Services::clearServerId($this->params);
 
         return 'success';
+    }
+
+    /**
+     * A failed terminate keeps the WHMCS service; the worker keeps trying so a
+     * transient lock or outage does not need an admin to click again.
+     */
+    private function retryTerminateLater(int $serverId): void
+    {
+        Queue::enqueue($this->serviceId(), 'terminate', ['params' => self::jobParams($this->params, $serverId)]);
     }
 
     /**

@@ -26,17 +26,23 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
         $this->api->install();
 
         $schema = Capsule::schema();
-        foreach (['mod_hetznercloud_resources', 'mod_hetznercloud_settings', 'tblhosting', 'tblcurrencies', 'tblpricing'] as $table) {
+        foreach (['mod_hetznercloud_resources', 'mod_hetznercloud_settings', 'tblhosting', 'tblproducts', 'mod_hetznercloud_jobs', 'tblcurrencies', 'tblpricing'] as $table) {
             $schema->dropIfExists($table);
         }
 
         $schema->create('tblhosting', function ($t) {
             $t->integer('id')->primary();
+            $t->integer('userid')->default(9);
+            $t->integer('packageid')->default(3);
             $t->string('domainstatus')->default('Active');
             $t->string('dedicatedip')->default('');
             $t->string('assignedips')->default('');
             $t->string('username')->default('');
             $t->string('password')->default('');
+        });
+        $schema->create('tblproducts', function ($t) {
+            $t->integer('id')->primary();
+            $t->string('servertype')->default('hetznercloud');
         });
         $schema->create('tblcurrencies', function ($t) {
             $t->integer('id')->primary();
@@ -53,6 +59,7 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
         });
 
         Capsule::table('tblhosting')->insert(['id' => 7]);
+        Capsule::table('tblproducts')->insert(['id' => 3]);
         Capsule::table('tblcurrencies')->insert(['id' => 1, 'code' => 'EUR', 'rate' => 1, 'default' => 1]);
 
         $this->resetModuleState();

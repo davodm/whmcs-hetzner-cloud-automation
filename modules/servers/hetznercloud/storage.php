@@ -175,6 +175,8 @@ function hetznercloud_InstallTables()
             });
         }
 
+        \LastWall\HetznerCloud\Queue\Queue::install();
+
         $done = true;
     } catch (\Exception $e) {
         hetznercloud_LogCall('InstallTables', '', $e->getMessage());

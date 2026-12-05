@@ -202,6 +202,78 @@ function hetznercloud_Provisioner($params)
 }
 
 /**
+ * Background jobs the cron worker can run. A handler returns null on success
+ * or an error string, which makes the worker retry with backoff.
+ */
+function hetznercloud_QueueHandlers()
+{
+    return [
+        'finish_create' => function (array $payload) {
+            $params = (array) $payload['params'];
+            $provisioner = hetznercloud_Provisioner($params);
+
+            // Short wait: the cron run must stay quick, backoff covers the rest.
+            $action = (int) ($payload['action_id'] ?? 0);
+            if ($action && !hetznercloud_Client($params)->waitAction($action, 25)) {
+                return 'server create action has not finished yet';
+            }
+
+            $provisioner->finishCreate(0, (array) $payload['options']);
+
+            return null;
+        },
+        'terminate' => function (array $payload) {
+            $params = (array) $payload['params'];
+            $result = hetznercloud_Provisioner($params)->terminate();
+
+            if ($result !== 'success') {
+                return $result;
+            }
+
+            logActivity("Hetzner Cloud: background terminate finished for service #{$params['serviceid']}. "
+                . 'The server and its extras are gone; mark the service Terminated in WHMCS if it is not already.');
+
+            return null;
+        },
+    ];
+}
+
+/**
+ * Run due jobs (AfterCronJob).
+ */
+function hetznercloud_RunQueue($limit = 10)
+{
+    hetznercloud_InstallTables();
+
+    return (new \LastWall\HetznerCloud\Queue\Worker(hetznercloud_QueueHandlers()))->run((int) $limit);
+}
+
+/**
+ * Daily reconcile (DailyCronJob). Stores the report for the admin page and
+ * logs a line when something needs attention.
+ */
+function hetznercloud_DailyReconcile()
+{
+    hetznercloud_InstallTables();
+
+    $report = (new \LastWall\HetznerCloud\Provision\Reconciler(hetznercloud_Client()))
+        ->run(hetznercloud_Setting('reconcile_repair', '') === 'on');
+
+    hetznercloud_SetSetting('last_reconcile', json_encode($report));
+
+    $problems = count(array_filter($report['findings'], fn ($f) => !$f['fixed']));
+    if (!$report['ok']) {
+        logActivity('Hetzner Cloud: daily reconcile could not list servers: ' . $report['error']);
+    } elseif ($problems) {
+        logActivity("Hetzner Cloud: daily reconcile found {$problems} problem(s). See Addons > Hetzner Cloud > Status.");
+    }
+
+    \LastWall\HetznerCloud\Queue\Queue::purge();
+
+    return $report;
+}
+
+/**
  * Floating IPs of one WHMCS service.
  */
 function hetznercloud_FloatingIps($params)
