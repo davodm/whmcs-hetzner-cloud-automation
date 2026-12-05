@@ -332,14 +332,45 @@ function hetznercloud_ReconcileAddons($params, $options)
         hetznercloud_Backups($params, false);
     }
 
-    $current = hetznercloud_ListFloatingIps($params);
-    $have = $current['success'] ? count($current['data']) : 0;
-    $want = max(0, (int) $options['floating_ips']);
+    hetznercloud_ReconcileFloatingIps($params, $options);
+}
 
-    if ($want > $have) {
-        $protocol = $options['floating_protocol'] === 'ipv6' ? 'ipv6' : 'ipv4';
-        for ($i = $have; $i < $want; $i++) {
-            hetznercloud_CreateFloatingIp($params, $protocol);
+/**
+ * Make the number of floating IPs per protocol match the product: `floating_ips`
+ * addresses of each wanted protocol (`both` means that many IPv4 and IPv6).
+ * Surplus addresses are deleted, which is what a downgrade needs; a listing
+ * failure changes nothing rather than risk deleting from a partial view.
+ */
+function hetznercloud_ReconcileFloatingIps($params, $options)
+{
+    $current = hetznercloud_ListFloatingIps($params);
+
+    if (!$current['success']) {
+        return;
+    }
+
+    $protocol = $options['floating_protocol'];
+    $wanted = [
+        'ipv4' => in_array($protocol, ['ipv4', 'both'], true) ? max(0, (int) $options['floating_ips']) : 0,
+        'ipv6' => in_array($protocol, ['ipv6', 'both'], true) ? max(0, (int) $options['floating_ips']) : 0,
+    ];
+
+    foreach ($wanted as $type => $want) {
+        $owned = array_values(array_filter($current['data'], function ($ip) use ($type) {
+            return $ip['type'] === $type;
+        }));
+
+        for ($i = count($owned); $i < $want; $i++) {
+            hetznercloud_CreateFloatingIp($params, $type);
+        }
+
+        // Newest first: the oldest addresses are the ones customers have in DNS.
+        usort($owned, function ($a, $b) {
+            return $b['id'] <=> $a['id'];
+        });
+
+        foreach (array_slice($owned, 0, max(0, count($owned) - $want)) as $surplus) {
+            hetznercloud_DeleteFloatingIp($params, $surplus['id']);
         }
     }
 }
