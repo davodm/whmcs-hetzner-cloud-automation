@@ -527,6 +527,58 @@ function hetznercloud_ClearCache()
 }
 
 /**
+ * Names of the locations a server type can still be ordered in.
+ *
+ * Hetzner lists each location with its own `deprecation`; a location whose
+ * `unavailable_after` has passed is dropped. Falls back to the priced
+ * locations when the API gives no per-location list.
+ *
+ * @param string[] $pricedLocations
+ *
+ * @return string[]
+ */
+function hetznercloud_TypeLocations(array $type, array $pricedLocations)
+{
+    if (empty($type['locations']) || !is_array($type['locations'])) {
+        return $pricedLocations;
+    }
+
+    $names = [];
+    foreach ($type['locations'] as $entry) {
+        $until = $entry['deprecation']['unavailable_after'] ?? null;
+        if ($until && strtotime($until) <= time()) {
+            continue;
+        }
+        if (!empty($entry['name'])) {
+            $names[] = $entry['name'];
+        }
+    }
+
+    return $names;
+}
+
+/**
+ * Whether a server type can be ordered in a location. Null when the catalogue
+ * could not be loaded, so an API outage never blocks provisioning on its own.
+ */
+function hetznercloud_TypeAvailable($params, $type, $location)
+{
+    $all = hetznercloud_ServerTypes($params);
+
+    if (!$all) {
+        return null;
+    }
+
+    foreach (hetznercloud_ServerTypes($params, $location) as $candidate) {
+        if ($candidate['name'] === $type) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * All server types, sorted by price. Prices are Hetzner net EUR per month
  * (WHMCS adds its own tax).
  *
@@ -568,7 +620,7 @@ function hetznercloud_ServerTypes($params = [], $location = null)
                 'architecture' => $type['architecture'] ?? 'x86',
                 'price' => $prices ? min($prices) : 0.0,
                 'prices' => $prices,
-                'locations' => array_keys($prices),
+                'locations' => hetznercloud_TypeLocations($type, array_keys($prices)),
             ];
         }
 
@@ -577,10 +629,10 @@ function hetznercloud_ServerTypes($params = [], $location = null)
 
     if ($location !== null && $location !== '') {
         $all = array_values(array_filter(array_map(function ($type) use ($location) {
-            if (!isset($type['prices'][$location])) {
+            if (!in_array($location, $type['locations'], true)) {
                 return null;
             }
-            $type['price'] = $type['prices'][$location];
+            $type['price'] = $type['prices'][$location] ?? $type['price'];
 
             return $type;
         }, $all)));
