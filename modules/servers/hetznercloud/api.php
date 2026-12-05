@@ -178,14 +178,6 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
 }
 
 /**
- * Turn a Hetzner error payload into a readable sentence.
- */
-function hetznercloud_ErrorMessage($data, $code, $raw = '')
-{
-    return \LastWall\HetznerCloud\Api\Client::errorMessage((array) $data, (int) $code, (string) $raw);
-}
-
-/**
  * Write to the WHMCS module log (Utilities > Logs > Module Log).
  */
 function hetznercloud_LogCall($action, $request, $response)

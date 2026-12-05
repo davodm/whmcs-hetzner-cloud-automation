@@ -1,4 +1,4 @@
-# Local WHMCS 9.0.9 smoke-test stack. See docs/SMOKE-TEST.md.
+# Local WHMCS 9.0.9 smoke-test stack.
 services:
   db:
     image: mariadb:11

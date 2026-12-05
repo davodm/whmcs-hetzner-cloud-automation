@@ -2,7 +2,6 @@
 modules/servers/hetznercloud/cache/
 
 # Build artefacts
-modules.zip
 *.zip
 
 # Local secrets, WHMCS install and dev tooling
@@ -12,4 +11,8 @@ modules.zip
 /.cache/
 .phpunit.result.cache
 .phpunit.cache/
-.phpunit.result.cache
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

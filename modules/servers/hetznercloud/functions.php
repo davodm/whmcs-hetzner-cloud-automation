@@ -47,43 +47,11 @@ function hetznercloud_ServerId($params)
 }
 
 /**
- * Persist the Hetzner server id on the service.
- */
-function hetznercloud_SetServerId($params, $serverId, $name = '')
-{
-    \LastWall\HetznerCloud\Whmcs\Services::setServerId((array) $params, $serverId, (string) $name);
-}
-
-/**
- * Look up a product custom field id by name (matching before the "|" separator).
- */
-function hetznercloud_CustomFieldId($fieldName, $productId)
-{
-    return \LastWall\HetznerCloud\Whmcs\Services::customFieldId((string) $fieldName, (int) $productId);
-}
-
-/**
- * Resolve a configurable option, falling back to the product setting.
- */
-function hetznercloud_Option($params, $configurableName, $productKey, $default = '')
-{
-    return \LastWall\HetznerCloud\Whmcs\ConfigOptions::option((array) $params, $configurableName, $productKey, $default);
-}
-
-/**
  * All product/configurable settings for a service in one array.
  */
 function hetznercloud_Options($params)
 {
     return \LastWall\HetznerCloud\Whmcs\ConfigOptions::resolve((array) $params);
-}
-
-/**
- * Build a valid, unique Hetzner server name.
- */
-function hetznercloud_BuildServerName($params, $options)
-{
-    return \LastWall\HetznerCloud\Whmcs\ConfigOptions::serverName((array) $params, (array) $options);
 }
 
 /**
@@ -177,14 +145,6 @@ function hetznercloud_Provision($params)
     }
 
     return hetznercloud_Provisioner($params)->create()->toArray();
-}
-
-/**
- * Create a Hetzner SSH key from the customer's order field, if present.
- */
-function hetznercloud_ImportOrderSshKey($params)
-{
-    return (new \LastWall\HetznerCloud\Resources\SshKeys(hetznercloud_Client($params), (array) $params))->importFromOrder();
 }
 
 /**
@@ -360,26 +320,6 @@ function hetznercloud_Owned($params)
     );
 }
 
-/**
- * Resources still labelled as belonging to the service.
- *
- * @return string[]
- */
-function hetznercloud_RemainingResources($params)
-{
-    return hetznercloud_Owned($params)->remaining();
-}
-
-/**
- * Delete everything this service owns at Hetzner except the server itself.
- *
- * @return string[] errors; empty when every delete succeeded
- */
-function hetznercloud_DestroyResources($params)
-{
-    return hetznercloud_Owned($params)->destroyAll();
-}
-
 /* =========================================================================
  * Power & basic server operations
  * ====================================================================== */
@@ -483,14 +423,6 @@ function hetznercloud_Rebuild($params, $image)
     return hetznercloud_Ok(hetznercloud_L('rebuild_started'), [
         'password' => $response['data']['root_password'] ?? '',
     ]);
-}
-
-/**
- * Change the server type. Hetzner requires the server to be off.
- */
-function hetznercloud_ChangeType($params, $type, $upgradeDisk = false)
-{
-    return hetznercloud_Provisioner($params)->changeType((string) $type, (bool) $upgradeDisk)->toArray();
 }
 
 /**
@@ -1564,12 +1496,6 @@ function hetznercloud_ListVolumes($params)
     }, $volumes));
 
     return hetznercloud_Ok('', $volumes);
-}
-
-function hetznercloud_CreateVolume($params, $size, $format = 'ext4', $automount = false)
-{
-    return (new \LastWall\HetznerCloud\Resources\Volumes(hetznercloud_Client($params), (array) $params))
-        ->create((int) $size, (string) $format, (bool) $automount)->toArray();
 }
 
 /* =========================================================================

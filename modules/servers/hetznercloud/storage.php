@@ -299,32 +299,6 @@ function hetznercloud_UntrackResource($type, $resourceId)
 }
 
 /**
- * Forget every resource of a service (used on termination).
- */
-function hetznercloud_UntrackService($serviceId)
-{
-    return \LastWall\HetznerCloud\Resources\Tracker::untrackService((int) $serviceId);
-}
-
-/**
- * Cached resources for a service.
- *
- * @return array[] each entry: id, type, resource_id, name, meta
- */
-function hetznercloud_TrackedResources($serviceId, $type = null)
-{
-    return \LastWall\HetznerCloud\Resources\Tracker::tracked((int) $serviceId, $type === null ? null : (string) $type);
-}
-
-/**
- * Which service owns a given resource (used to authorise client actions).
- */
-function hetznercloud_ResourceOwner($type, $resourceId)
-{
-    return \LastWall\HetznerCloud\Resources\Tracker::owner((string) $type, $resourceId);
-}
-
-/**
  * Replace the cached set for one resource type with what the API just returned.
  *
  * @param array $items Hetzner objects (must contain id / name)
