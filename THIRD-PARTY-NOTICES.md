@@ -10,7 +10,7 @@ each of which keeps its own licence. Nothing here is relicensed by inclusion.
 ### noVNC — Mozilla Public License 2.0
 
 - **Path:** `modules/servers/hetznercloud/noVNC/`
-- **Version:** 1.0.0
+- **Version:** 1.7.0 (only `core/`, `vendor/pako/` and the licence are shipped; the stock UI, tests and fonts are not used)
 - **Upstream:** https://github.com/novnc/noVNC
 - **Licence text:** [`modules/servers/hetznercloud/noVNC/LICENSE.txt`](modules/servers/hetznercloud/noVNC/LICENSE.txt)
 - Copyright (C) 2012 Joel Martin; Copyright (C) 2018 Samuel Mannehed for Cendio AB.
@@ -26,10 +26,6 @@ noVNC bundles its own dependencies, redistributed with it:
 | Component | Path | Licence |
 |---|---|---|
 | pako | `noVNC/vendor/pako/` | MIT — [`LICENSE`](modules/servers/hetznercloud/noVNC/vendor/pako/LICENSE) |
-| promise-polyfill | `noVNC/vendor/promise.js` | MIT — © 2014 Taylor Hakes, © 2014 Forbes Lindesay (header in file) |
-| Sinon.JS 4.0.0 | `noVNC/vendor/sinon.js` | BSD-3-Clause (header in file) — test dependency only |
-| browser-es-module-loader | `noVNC/vendor/browser-es-module-loader/` | MIT |
-| Orbitron (font) | `noVNC/app/styles/Orbitron700.{ttf,woff}` | SIL Open Font License 1.1 — © The Orbitron Project Authors |
 
 ---
 

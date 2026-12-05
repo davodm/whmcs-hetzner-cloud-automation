@@ -42,7 +42,7 @@ function hetznercloud_ReadOnlyActions()
 {
     return [
         'summary', 'status', 'metrics', 'history', 'os_images', 'isos',
-        'snapshots', 'backups', 'floating_ips', 'firewalls', 'networks', 'ssh_keys',
+        'snapshots', 'backups', 'floating_ips', 'primary_ips', 'firewalls', 'networks', 'ssh_keys',
         'volumes', 'addons',
     ];
 }
@@ -81,6 +81,10 @@ function hetznercloud_ActionFeature($action)
         'fip_assign' => 'allow_floating_ips',
         'fip_rdns' => 'allow_rdns',
         'fip_order' => 'allow_floating_ips_order',
+
+        'primary_ips' => 'allow_rdns',
+        'pip_rdns' => 'allow_rdns',
+        'pip_assign' => 'allow_floating_ips',
 
         'rdns' => 'allow_rdns',
 
@@ -245,6 +249,9 @@ function hetznercloud_Dispatch($params, $action, $options)
         case 'floating_ips':
             return hetznercloud_ListFloatingIps($params);
 
+        case 'primary_ips':
+            return hetznercloud_ListPrimaryIps($params);
+
         case 'firewalls':
             return hetznercloud_ListFirewalls($params);
 
@@ -331,6 +338,14 @@ function hetznercloud_Dispatch($params, $action, $options)
                 (string) ($post['ip'] ?? ''),
                 trim((string) ($post['hostname'] ?? ''))
             );
+
+        /* ---- primary IPs ---- */
+
+        case 'pip_rdns':
+            return hetznercloud_PrimaryIpRdns($params, (int) ($post['id'] ?? 0), trim((string) ($post['hostname'] ?? '')));
+
+        case 'pip_assign':
+            return hetznercloud_AssignPrimaryIp($params, (int) ($post['id'] ?? 0), ($post['assign'] ?? '1') === '1');
 
         /* ---- firewalls ---- */
 

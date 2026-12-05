@@ -1205,6 +1205,68 @@
         });
     }
 
+    /* ----------------------------------------------------------- primary IPs */
+
+    function loadPrimaryIps() {
+        var box = document.getElementById('hc-pip-list');
+        if (!box) { return; }
+
+        box.innerHTML = skeleton(1);
+
+        api('primary_ips').then(function (result) {
+            var items = (result.success && result.data) || [];
+
+            if (!items.length) {
+                box.innerHTML = empty(t('no_primary_ips'));
+                return;
+            }
+
+            box.innerHTML = table(
+                [t('ip_address'), t('protocol'), t('status'), t('reverse_dns'), t('actions')],
+                items.map(function (ip) {
+                    return [
+                        '<code>' + esc(ip.ip) + '</code>',
+                        esc(ip.type),
+                        ip.assigned
+                            ? '<span class="hc-chip hc-chip--ok">' + esc(t('assigned')) + '</span>'
+                            : '<span class="hc-chip">' + esc(t('unassigned')) + '</span>',
+                        '<code>' + esc(ip.dns_ptr || '-') + '</code>',
+                        (ip.assigned ? '' : '<button type="button" class="hc-btn hc-btn--sm" data-pip-assign="' + esc(ip.id) + '">' + esc(t('assign')) + '</button> ')
+                        + '<button type="button" class="hc-btn hc-btn--sm" data-pip-rdns="' + esc(ip.id) + '" data-ip="' + esc(ip.ip)
+                        + '" data-ptr="' + esc(ip.dns_ptr || '') + '">PTR</button>'
+                    ];
+                })
+            );
+
+            $$('[data-pip-assign]', box).forEach(function (button) {
+                button.addEventListener('click', function () {
+                    busy(button, true);
+                    api('pip_assign', { id: button.dataset.pipAssign, assign: '1' }).then(function (response) {
+                        report(response);
+                        loadPrimaryIps();
+                    });
+                });
+            });
+
+            $$('[data-pip-rdns]', box).forEach(function (button) {
+                button.addEventListener('click', function () {
+                    var modal = openModal('<h3>' + esc(t('reverse_dns')) + ' — ' + esc(button.dataset.ip) + '</h3>'
+                        + '<div class="hc-field"><label>' + esc(t('hostname')) + '</label>'
+                        + '<input type="text" class="hc-input" id="hc-pip-ptr" value="' + esc(button.dataset.ptr) + '" placeholder="host.example.com"></div>'
+                        + '<div class="hc-modal__foot"><button type="button" class="hc-btn" data-modal-close>' + esc(t('cancel')) + '</button>'
+                        + '<button type="button" class="hc-btn hc-btn--accent" id="hc-pip-go">' + esc(t('set_rdns')) + '</button></div>');
+
+                    modal.querySelector('#hc-pip-go').addEventListener('click', function () {
+                        var hostname = modal.querySelector('#hc-pip-ptr').value;
+                        closeModal();
+                        api('pip_rdns', { id: button.dataset.pipRdns, hostname: hostname })
+                            .then(function (response) { report(response); loadPrimaryIps(); });
+                    });
+                });
+            });
+        });
+    }
+
     /* -------------------------------------------------------------- networks */
 
     function loadNetworks() {
@@ -1403,6 +1465,7 @@
     loaders.network = function () {
         loadFloatingIps();
         loadRdns();
+        loadPrimaryIps();
         loadVolumes();
         loadNetworks();
     };

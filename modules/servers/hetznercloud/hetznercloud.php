@@ -161,6 +161,11 @@ function hetznercloud_ConfigOptions($params = [])
                 . 'custom fields and a full configurable option group for this product, then resets to No. '
                 . 'Client-area features are switched on and off in Addons > Hetzner Cloud.',
         ],
+        'Server IP Protocol' => [
+            'Type' => 'dropdown',
+            'Options' => 'dual|IPv4 + IPv6,ipv6|IPv6 only',
+            'Description' => 'IPv6 only creates servers without a public IPv4 address (cheaper, no IPv4 charge).',
+        ],
     ];
 }
 
@@ -345,18 +350,22 @@ function hetznercloud_AdminSync($params)
     $ipv4 = $server['public_net']['ipv4']['ip'] ?? '';
     $ipv6 = $server['public_net']['ipv6']['ip'] ?? '';
 
+    $floating = hetznercloud_ListFloatingIps($params);
+    $assigned = array_column(array_filter(
+        (array) ($floating['data'] ?? []),
+        static fn (array $ip): bool => (int) ($ip['server'] ?? 0) === (int) $server['id']
+    ), 'ip');
+
     try {
-        Capsule::table('tblhosting')->where('id', (int) $params['serviceid'])->update([
-            'dedicatedip' => $ipv4,
-            'assignedips' => trim($ipv4 . "\n" . $ipv6),
-        ]);
+        Capsule::table('tblhosting')->where('id', (int) $params['serviceid'])
+            ->update(\LastWall\HetznerCloud\Whmcs\Services::ipColumns($ipv4, $ipv6, $assigned));
     } catch (\Exception $e) {
         return 'Error: ' . $e->getMessage();
     }
 
     hetznercloud_TrackResource($params['serviceid'], 'server', $server['id'], $server['name'] ?? '');
 
-    foreach (['hetznercloud_ListFloatingIps', 'hetznercloud_ListFirewalls', 'hetznercloud_ListNetworks',
+    foreach (['hetznercloud_ListFirewalls', 'hetznercloud_ListNetworks',
         'hetznercloud_ListVolumes', 'hetznercloud_ListSshKeys'] as $callback) {
         $callback($params);
     }

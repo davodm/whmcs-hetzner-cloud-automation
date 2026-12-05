@@ -341,6 +341,14 @@ function hetznercloud_FloatingIps($params)
 }
 
 /**
+ * Primary IPs attached to (or labelled for) one WHMCS service.
+ */
+function hetznercloud_PrimaryIps($params)
+{
+    return new \LastWall\HetznerCloud\Resources\PrimaryIps(hetznercloud_Client($params), (array) $params);
+}
+
+/**
  * Ownership / cleanup helper for everything the service owns at Hetzner.
  */
 function hetznercloud_Owned($params)
@@ -445,6 +453,15 @@ function hetznercloud_Rebuild($params, $image)
 
     if ($image === '' || $image === null) {
         return hetznercloud_Fail(hetznercloud_L('select_os'));
+    }
+
+    // A mounted ISO takes boot priority and would boot the installer instead of the fresh image.
+    if (!empty(hetznercloud_Server($params, true)['iso'])) {
+        $detach = hetznercloud_Action($params, $serverId, 'detach_iso');
+
+        if ($detach['success'] && !empty($detach['data']['action']['id'])) {
+            hetznercloud_WaitAction($params, $detach['data']['action']['id'], 30);
+        }
     }
 
     $response = hetznercloud_Action($params, $serverId, 'rebuild', ['image' => $image]);
@@ -963,6 +980,16 @@ function hetznercloud_AttachIso($params, $iso)
         return hetznercloud_Fail('No ISO selected.');
     }
 
+    // ISOs are architecture specific; Hetzner would accept a mismatch and leave an unbootable disc.
+    $architecture = hetznercloud_Server($params)['server_type']['architecture'] ?? null;
+    foreach (hetznercloud_Isos($params) as $candidate) {
+        if (in_array($iso, [$candidate['name'], (string) $candidate['id']], true)
+            && $candidate['architecture'] && $architecture && $candidate['architecture'] !== $architecture) {
+            return hetznercloud_Fail(hetznercloud_L('iso_arch_mismatch'));
+        }
+    }
+
+    // Hetzner detaches a previously mounted ISO by itself.
     $response = hetznercloud_Action($params, $serverId, 'attach_iso', ['iso' => $iso]);
 
     return $response['success']
@@ -1090,6 +1117,25 @@ function hetznercloud_FloatingIpRdns($params, $ipId, $ip, $hostname)
     return $response['success']
         ? hetznercloud_Ok(hetznercloud_L('rdns_saved'))
         : hetznercloud_Fail($response['message']);
+}
+
+/* =========================================================================
+ * Primary IPs
+ * ====================================================================== */
+
+function hetznercloud_ListPrimaryIps($params)
+{
+    return hetznercloud_PrimaryIps($params)->list()->toArray();
+}
+
+function hetznercloud_PrimaryIpRdns($params, $ipId, $hostname)
+{
+    return hetznercloud_PrimaryIps($params)->setDnsPtr((int) $ipId, (string) $hostname)->toArray();
+}
+
+function hetznercloud_AssignPrimaryIp($params, $ipId, $assign = true)
+{
+    return hetznercloud_PrimaryIps($params)->assign((int) $ipId, (bool) $assign)->toArray();
 }
 
 /* =========================================================================

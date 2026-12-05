@@ -73,7 +73,7 @@ final class Queue
     /**
      * Claim up to $limit due jobs. A job another worker holds is skipped.
      *
-     * @return list<object>
+     * @return list<\stdClass>
      */
     public static function claim(int $limit = 10): array
     {
@@ -91,7 +91,10 @@ final class Queue
                 ->update(['locked_until' => $now + self::LOCK_SECONDS]);
 
             if ($won) {
-                $claimed[] = Capsule::table(self::TABLE)->where('id', $id)->first();
+                $job = Capsule::table(self::TABLE)->where('id', $id)->first();
+                if ($job !== null) {
+                    $claimed[] = $job;
+                }
             }
         }
 
@@ -145,11 +148,11 @@ final class Queue
         return min(3600, 30 * (2 ** max(1, $attempts)));
     }
 
-    /** @return list<object> */
+    /** @return list<\stdClass> */
     public static function recent(int $limit = 50): array
     {
         return Capsule::table(self::TABLE)->whereIn('status', ['pending', 'failed'])
-            ->orderByDesc('id')->limit($limit)->get()->all();
+            ->orderByDesc('id')->limit($limit)->get()->values()->all();
     }
 
     /** Drop finished jobs older than $days; failed ones stay for the admin. */

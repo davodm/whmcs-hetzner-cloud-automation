@@ -55,7 +55,7 @@ final class Worker
     }
 
     /** Terminal failure: surface it in the WHMCS activity log and module log. */
-    private static function alert(object $job, string $error): void
+    private static function alert(\stdClass $job, string $error): void
     {
         $message = "Hetzner Cloud: job #{$job->id} ({$job->type}) for service #{$job->service_id} failed permanently: {$error}";
 

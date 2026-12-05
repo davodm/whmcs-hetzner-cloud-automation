@@ -134,6 +134,11 @@ $_LANG['protocol'] = 'Protocol';
 $_LANG['assigned'] = 'Assigned';
 $_LANG['unassigned'] = 'Not assigned';
 
+/* Primary IPs */
+$_LANG['primary_ips'] = 'Primary IPs';
+$_LANG['primary_ips_intro'] = 'Addresses attached to your server. Spare addresses can be assigned to it.';
+$_LANG['no_primary_ips'] = 'No primary IPs found for this service.';
+
 /* Reverse DNS */
 $_LANG['reverse_dns'] = 'Reverse DNS';
 $_LANG['rdns_intro'] = 'Set the PTR record for your IPv4 and IPv6 addresses.';
@@ -185,6 +190,7 @@ $_LANG['iso_intro'] = 'Mount an ISO to boot your server from installation media.
 $_LANG['mount_iso'] = 'Mount';
 $_LANG['unmount_iso'] = 'Unmount';
 $_LANG['mounted_iso'] = 'Currently mounted';
+$_LANG['iso_arch_mismatch'] = 'This ISO does not match the architecture of your server.';
 $_LANG['no_iso'] = 'No ISO is mounted.';
 $_LANG['search_iso'] = 'Search ISO images';
 $_LANG['iso_mounted_notice'] = 'An ISO is mounted. Reboot the server for it to boot from the image.';

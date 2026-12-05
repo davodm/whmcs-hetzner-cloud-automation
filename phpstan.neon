@@ -1,0 +1,12 @@
+parameters:
+    level: 8
+    paths:
+        - modules/servers/hetznercloud/src
+    scanFiles:
+        - tests/stubs/whmcs.php
+        - modules/servers/hetznercloud/storage.php
+    ignoreErrors:
+        # phpstan's curl_setopt_array stub is stricter than PHP: it wants non-empty strings.
+        -
+            message: '#curl_setopt_array expects#'
+            path: modules/servers/hetznercloud/src/Api/Client.php

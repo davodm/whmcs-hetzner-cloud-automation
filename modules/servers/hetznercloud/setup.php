@@ -317,6 +317,7 @@ function hetznercloud_ConfigurableOptionDefinitions($params = [], $includeServer
 
     return array_merge($definitions, [
         ['name' => 'Disk Format', 'type' => 1, 'options' => ['ext4|Ext4', 'xfs|XFS']],
+        ['name' => 'Server IPs', 'type' => 1, 'options' => ['dual|IPv4 + IPv6', 'ipv6|IPv6 only']],
         ['name' => 'IP Protocol', 'type' => 1, 'options' => ['ipv4|IPv4', 'ipv6|IPv6', 'both|IPv4 + IPv6']],
         ['name' => 'Floating IPs', 'type' => 4, 'min' => 0, 'max' => 10],
         ['name' => 'Enable Backup', 'type' => 3],

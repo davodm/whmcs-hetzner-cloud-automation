@@ -93,7 +93,7 @@ final class Client
                 break;
             }
 
-            ($this->sleep)(self::retryDelay($attempt, $sent['headers'] ?? []));
+            ($this->sleep)(self::retryDelay($attempt, $sent['headers']));
             $attempt++;
         } while (true);
 
@@ -270,7 +270,7 @@ final class Client
         ]);
 
         if ($body !== null && in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
         }
 
         $raw = curl_exec($ch);

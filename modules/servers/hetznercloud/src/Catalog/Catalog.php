@@ -149,7 +149,7 @@ final class Catalog
     /** @return list<array<string,mixed>> */
     public function locations(): array
     {
-        return Cache::remember('locations', 86400, function (): array {
+        return array_values(Cache::remember('locations', 86400, function (): array {
             $result = $this->client->collection('locations', 'locations');
 
             if (!$result['success']) {
@@ -169,7 +169,7 @@ final class Catalog
             }
 
             return $locations;
-        });
+        }));
     }
 
     /**
@@ -179,7 +179,7 @@ final class Catalog
      */
     public function images(): array
     {
-        return Cache::remember('images', 43200, function (): array {
+        return array_values(Cache::remember('images', 43200, function (): array {
             $images = [];
 
             foreach (['system', 'app'] as $type) {
@@ -213,7 +213,7 @@ final class Catalog
             }
 
             return $images;
-        });
+        }));
     }
 
     /**
@@ -223,7 +223,7 @@ final class Catalog
      */
     public function isos(): array
     {
-        return Cache::remember('isos', 86400, function (): array {
+        return array_values(Cache::remember('isos', 86400, function (): array {
             $result = $this->client->collection('isos', 'isos');
 
             if (!$result['success']) {
@@ -244,7 +244,7 @@ final class Catalog
             usort($isos, static fn (array $a, array $b): int => strcasecmp($a['description'], $b['description']));
 
             return $isos;
-        });
+        }));
     }
 
     /**

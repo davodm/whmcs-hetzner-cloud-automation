@@ -254,6 +254,8 @@ function hetznercloud_PanelHtml(array $cfg)
         if (!empty($options['allow_rdns'])) {
             $html .= '<div class="hc-card"><h3>' . $l('reverse_dns') . '</h3>'
                 . '<p class="hc-muted">' . $l('rdns_intro') . '</p><div id="hc-rdns"></div></div>';
+            $html .= '<div class="hc-card"><h3>' . $l('primary_ips') . '</h3>'
+                . '<p class="hc-muted">' . $l('primary_ips_intro') . '</p><div id="hc-pip-list"></div></div>';
         }
 
         if (!empty($options['allow_volumes']) && $options['volume_size'] > 0) {

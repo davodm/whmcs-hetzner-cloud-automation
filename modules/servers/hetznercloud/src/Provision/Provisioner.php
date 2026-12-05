@@ -57,6 +57,10 @@ final class Provisioner
             'labels' => Tracker::labels($this->params),
         ];
 
+        if ($options['server_ip'] === 'ipv6') {
+            $body['public_net'] = ['enable_ipv4' => false, 'enable_ipv6' => true];
+        }
+
         $sshKeyId = (new SshKeys($this->client, $this->params))->importFromOrder();
         if ($sshKeyId) {
             $body['ssh_keys'] = [$sshKeyId];
@@ -80,17 +84,13 @@ final class Provisioner
         $ipv4 = $server['public_net']['ipv4']['ip'] ?? '';
         $ipv6 = $server['public_net']['ipv6']['ip'] ?? '';
 
-        $update = ['dedicatedip' => $ipv4, 'username' => 'root'];
+        $update = Services::ipColumns($ipv4, $ipv6) + ['username' => 'root'];
         if (!empty($response['data']['root_password'])) {
             $encrypted = hetznercloud_Encrypt($response['data']['root_password']);
             if ($encrypted !== null) {
                 $update['password'] = $encrypted;
             }
         }
-        if ($ipv6) {
-            $update['assignedips'] = trim($ipv4 . "\n" . $ipv6);
-        }
-
         Services::update($this->serviceId(), $update, 'Provision/SaveService');
 
         $actionId = (int) ($response['data']['action']['id'] ?? 0);
