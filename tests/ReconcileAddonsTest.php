@@ -15,6 +15,7 @@ final class ReconcileAddonsTest extends TestCase
             ->on('POST floating_ips', [201, ['floating_ip' => ['id' => 99, 'ip' => '9.9.9.9']]])
             ->on('POST floating_ips/3/actions/unassign', [201, ['action' => ['id' => 1, 'status' => 'success']]])
             ->on('POST floating_ips/2/actions/unassign', [201, ['action' => ['id' => 1, 'status' => 'success']]])
+            ->on('GET actions/1', [200, ['action' => ['id' => 1, 'status' => 'success']]])
             ->on('DELETE floating_ips/3', [200, []])
             ->on('DELETE floating_ips/2', [200, []]);
 

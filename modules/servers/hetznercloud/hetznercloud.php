@@ -387,7 +387,10 @@ function hetznercloud_ReconcileFloatingIps($params, $options)
         });
 
         foreach (array_slice($owned, 0, max(0, count($owned) - $want)) as $surplus) {
-            hetznercloud_DeleteFloatingIp($params, $surplus['id']);
+            // Already label-scoped to this service by the list call above.
+            if (hetznercloud_RemoveFloatingIp($params, $surplus['id'])['success']) {
+                hetznercloud_UntrackResource('floating_ip', $surplus['id']);
+            }
         }
     }
 }
