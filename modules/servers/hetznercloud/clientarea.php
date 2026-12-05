@@ -11,6 +11,8 @@ if (!defined("WHMCS")) {
     die("This file cannot be accessed directly");
 }
 
+use WHMCS\Database\Capsule;
+
 require_once __DIR__ . '/version.php';
 require_once __DIR__ . '/api.php';
 require_once __DIR__ . '/storage.php';
@@ -108,6 +110,22 @@ function hetznercloud_ActionFeature($action)
 }
 
 /**
+ * Whether the service may be changed by its customer. A suspended (e.g. unpaid)
+ * service must stay powered off, so every state-changing call is refused unless
+ * the service is Active. Read-only calls stay available.
+ */
+function hetznercloud_ServiceIsActive($params)
+{
+    try {
+        $status = Capsule::table('tblhosting')->where('id', (int) ($params['serviceid'] ?? 0))->value('domainstatus');
+    } catch (\Exception $e) {
+        $status = $params['status'] ?? null;
+    }
+
+    return $status === 'Active';
+}
+
+/**
  * Client area entry point.
  */
 function hetznercloud_ClientAreaOutput($params)
@@ -157,6 +175,10 @@ function hetznercloud_HandleAjax($params, $action)
 
         if (!hetznercloud_CheckCsrf($_POST['token'] ?? '')) {
             hetznercloud_Json(['success' => false, 'message' => hetznercloud_L('session_expired')], 403);
+        }
+
+        if (!hetznercloud_ServiceIsActive($params)) {
+            hetznercloud_Json(['success' => false, 'message' => hetznercloud_L('service_inactive')], 403);
         }
     }
 
