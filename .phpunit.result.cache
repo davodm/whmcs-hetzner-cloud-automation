@@ -1,0 +1,1 @@
+{"version":2,"defects":[],"times":{"ApiClientTest::testSuccessfulGetReturnsData":0,"ApiClientTest::testApiErrorMessageIsSurfaced":0,"ReconcileAddonsTest::testBothProtocolCreatesEachFamily":0.001,"ReconcileAddonsTest::testDowngradeDeletesNewestSurplus":0,"ReconcileAddonsTest::testExactCountChangesNothing":0,"ReconcileAddonsTest::testListFailureChangesNothing":0}}
