@@ -1,0 +1,32 @@
+# Local WHMCS 9.0.9 smoke-test stack. See docs/SMOKE-TEST.md.
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: whmcs
+      MARIADB_USER: whmcs
+      MARIADB_PASSWORD: whmcs
+      MARIADB_ROOT_PASSWORD: root
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+
+  web:
+    build: ./docker
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8089:80"
+    volumes:
+      - ./whmcs:/var/www/html
+      - ./modules/servers/hetznercloud:/var/www/html/modules/servers/hetznercloud
+      - ./modules/addons/hetznercloud:/var/www/html/modules/addons/hetznercloud
+    env_file:
+      - .env
+
+volumes:
+  dbdata:

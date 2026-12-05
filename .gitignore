@@ -4,3 +4,10 @@ modules/servers/hetznercloud/cache/
 # Build artefacts
 modules.zip
 *.zip
+
+# Local-only
+.env
+whmcs/
+vendor/
+.cache/
+.phpunit.result.cache
