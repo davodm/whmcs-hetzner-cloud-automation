@@ -619,7 +619,12 @@ function hetznercloud_ChangeType($params, $type, $upgradeDisk = false)
         if (!$off['success']) {
             return hetznercloud_Fail($off['message']);
         }
-        hetznercloud_WaitAction($params, $off['data']['action']['id'] ?? null, 90);
+        if (!hetznercloud_WaitAction($params, $off['data']['action']['id'] ?? null, 90)) {
+            // Unknown state: leave the server as the customer had it.
+            hetznercloud_Action($params, $serverId, 'poweron');
+
+            return hetznercloud_Fail('The server did not power off in time; the plan was not changed.');
+        }
     }
 
     $response = hetznercloud_Action($params, $serverId, 'change_type', [
@@ -627,20 +632,20 @@ function hetznercloud_ChangeType($params, $type, $upgradeDisk = false)
         'upgrade_disk' => (bool) $upgradeDisk,
     ]);
 
+    $error = null;
+
     if (!$response['success']) {
-        if ($wasRunning) {
-            hetznercloud_Action($params, $serverId, 'poweron');
-        }
-        return hetznercloud_Fail($response['message']);
+        $error = $response['message'];
+    } elseif (!hetznercloud_WaitAction($params, $response['data']['action']['id'] ?? null, 300)) {
+        $error = 'Hetzner did not confirm the plan change.';
     }
 
-    hetznercloud_WaitAction($params, $response['data']['action']['id'] ?? null, 300);
-
+    // Whatever happened, give the customer their server back in its old power state.
     if ($wasRunning) {
         hetznercloud_Action($params, $serverId, 'poweron');
     }
 
-    return hetznercloud_Ok(hetznercloud_L('change_package_done'));
+    return $error === null ? hetznercloud_Ok(hetznercloud_L('change_package_done')) : hetznercloud_Fail($error);
 }
 
 /**
