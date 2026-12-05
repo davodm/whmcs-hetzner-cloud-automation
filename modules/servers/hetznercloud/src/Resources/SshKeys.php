@@ -7,6 +7,7 @@ namespace LastWall\HetznerCloud\Resources;
 use LastWall\HetznerCloud\Api\Client;
 use LastWall\HetznerCloud\Support\Env;
 use LastWall\HetznerCloud\Support\Result;
+use LastWall\HetznerCloud\Whmcs\Services;
 
 /** SSH keys owned by one service. */
 final class SshKeys
@@ -14,6 +15,54 @@ final class SshKeys
     /** @param array<string,mixed> $params WHMCS module params */
     public function __construct(private readonly Client $client, private readonly array $params)
     {
+    }
+
+    public function list(): Result
+    {
+        $result = $this->client->collection('ssh_keys', 'ssh_keys', [
+            'label_selector' => Tracker::selector((int) ($this->params['serviceid'] ?? 0)),
+        ]);
+
+        if (!$result['success']) {
+            return Result::fail((string) $result['message']);
+        }
+
+        $keys = [];
+        foreach ($result['items'] as $key) {
+            $keys[] = [
+                'id' => $key['id'],
+                'name' => $key['name'],
+                'fingerprint' => $key['fingerprint'],
+                'public_key' => $key['public_key'],
+                'created' => $key['created'] ?? '',
+            ];
+        }
+
+        Tracker::sync((int) ($this->params['serviceid'] ?? 0), 'ssh_key', array_map(
+            static fn (array $k): array => ['id' => $k['id'], 'name' => $k['name']],
+            $keys
+        ));
+
+        return Result::ok('', $keys);
+    }
+
+    public function delete(int|string $id): Result
+    {
+        $owned = new Owned($this->client, (int) ($this->params['serviceid'] ?? 0), Services::serverId($this->params));
+
+        if (!$owned->owns('ssh_keys', $id)) {
+            return Result::fail(Env::t('feature_disabled'));
+        }
+
+        $response = $this->client->request('DELETE', "ssh_keys/{$id}");
+
+        if (!$response['success']) {
+            return Result::fail((string) $response['message']);
+        }
+
+        Tracker::untrack('ssh_key', $id);
+
+        return Result::ok(Env::t('success'));
     }
 
     public function create(string $name, string $publicKey): Result

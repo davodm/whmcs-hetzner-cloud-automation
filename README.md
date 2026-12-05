@@ -354,7 +354,8 @@ This fork of `lastwall/whmcs-hetzner-cloud-automation` fixes Hetzner API drift a
 composer install
 vendor/bin/phpunit            # unit tests, no network
 vendor/bin/phpstan analyse    # level 8
-php tests/smoke/live.php      # live Hetzner; needs a Read & Write token in .env
+cp .env.example .env          # then fill in HETZNER_API_TOKEN (Read & Write); .env is gitignored
+php tests/smoke/live.php      # live Hetzner
 docker compose up -d          # WHMCS 9.0.9 on :8089 (see docker/)
 ```
 
@@ -389,7 +390,7 @@ not appear in the client panel's lists until they are recreated or manually labe
 | | |
 |---|---|
 | WHMCS | 8.x and 9.x (module API 1.1) |
-| PHP | 8.2+ (tested 8.2, 8.3, 8.4) |
+| PHP | 8.2+ (CI: 8.2, 8.3, 8.4, 8.5) |
 | Extensions | cURL, JSON, OpenSSL |
 | Hetzner | API token with **Read & Write** permission |
 | Network | Outbound HTTPS to `api.hetzner.cloud`; the console needs a browser that can reach `wss://*.hetzner.cloud` |
@@ -397,7 +398,7 @@ not appear in the client panel's lists until they are recreated or manually labe
 All database access goes through WHMCS's Capsule query builder, and every WHMCS helper that has been
 deprecated across major versions (`generate_token`, `encrypt`, `decrypt`, `$_SESSION['adminid']`) is
 called behind a wrapper with a fallback, so a change in WHMCS 9 degrades instead of fatalling. No
-legacy `mysql_*` or `*_query()` calls remain. Every file parses clean under PHP 8.3 with `E_ALL`.
+legacy `mysql_*` or `*_query()` calls remain. The suite runs on every supported PHP version in CI without deprecations under `E_ALL`.
 
 ---
 

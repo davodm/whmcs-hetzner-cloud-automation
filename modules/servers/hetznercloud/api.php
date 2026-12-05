@@ -30,9 +30,10 @@ if (!defined('HETZNERCLOUD_API_BASE')) {
 /**
  * Resolve the Hetzner API token.
  *
- * WHMCS hands serveraccesshash to module functions exactly as stored (plain text;
- * only the server password column is encrypted). Outside of that flow (addon page, cron, console) we fall back to the first
- * enabled hetznercloud server entry.
+ * WHMCS hands serveraccesshash to module functions exactly as stored (plain
+ * text; only the server password column is encrypted). Outside that flow
+ * (addon page, cron, console) fall back to the first enabled hetznercloud
+ * server entry.
  */
 function hetznercloud_Token($params = [])
 {

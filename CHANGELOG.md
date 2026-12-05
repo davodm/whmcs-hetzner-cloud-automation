@@ -18,12 +18,15 @@
 
 ### Added
 - Namespaced `src/` architecture (`Api`, `Catalog`, `Provision`, `Resources`, `Queue`, `Sync`, `Whmcs`) behind the existing `hetznercloud_*` functions.
+- `src/Features` (`Images`, `Firewalls`, `Networks`, `ServerOps`, `Metrics`) and extended `Resources`: former procedural handlers in `functions.php` are now one-line delegates; signatures and return shapes unchanged. Tests cover ownership refusal, happy path and API errors.
 - Job queue (`mod_hetznercloud_jobs`), cron worker, async create/terminate, daily reconcile, admin queue view.
 - `PriceSync` and `CatalogSync` with dry-run and manual addon buttons.
 - IPv6-only products, Primary IP management, floating IP sync.
-- PHPUnit suite, PHPStan level 8, GitHub Actions CI (PHP 8.2/8.3/8.4), Docker WHMCS 9.0.9 stack, live smoke script.
+- PHPUnit suite, PHPStan level 8, GitHub Actions CI (PHP 8.2/8.3/8.4/8.5), Docker WHMCS 9.0.9 stack, live smoke script.
 
 - Addon settings `vat_pct` (unreclaimable Hetzner VAT added to cost) and `eur_rate` (fallback rate when WHMCS has no EUR currency).
 
 ### Changed
 - PHP floor is 8.2.
+- Dev tooling accepts PHPUnit 11-13 and `illuminate/database` 12-13; `composer.lock` is no longer committed so CI resolves per PHP version (the old lock required PHP 8.4 and broke 8.2/8.3).
+- Added `.env.example` for the live smoke test.

@@ -4,9 +4,9 @@
     "type": "project",
     "license": "MIT",
     "require-dev": {
-        "phpunit/phpunit": "^13.5",
+        "phpunit/phpunit": "^11.5 || ^12.0 || ^13.5",
         "phpstan/phpstan": "^2.4",
-        "illuminate/database": "^13.45"
+        "illuminate/database": "^12.0"
     },
     "scripts": {
         "test": "phpunit",

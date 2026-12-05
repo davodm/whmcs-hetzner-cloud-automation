@@ -1,6 +1,6 @@
 # Architecture
 
-WHMCS entry points (`hetznercloud.php`, `clientarea.php`, `admin.php`, `hooks.php`) are thin `hetznercloud_*` functions that delegate to classes in `modules/servers/hetznercloud/src/` (namespace `LastWall\HetznerCloud`, loaded by `src/autoload.php`, no Composer at runtime).
+WHMCS entry points (`hetznercloud.php`, `clientarea.php`, `admin.php`, `hooks.php`) are thin `hetznercloud_*` functions (one-line delegates in `functions.php`, signatures and `['success','message','data']` shapes unchanged) that delegate to classes in `modules/servers/hetznercloud/src/` (namespace `LastWall\HetznerCloud`, loaded by `src/autoload.php`, no Composer at runtime).
 
 | Module | Role |
 |---|---|
@@ -8,6 +8,9 @@ WHMCS entry points (`hetznercloud.php`, `clientarea.php`, `admin.php`, `hooks.ph
 | `Catalog\Catalog`, `Catalog\Cache` | Server types, locations, images, per-location net pricing and availability; DB-backed cache (`mod_hetznercloud_cache`). |
 | `Provision\Provisioner` | create, suspend, unsuspend, changePlan, terminate. |
 | `Provision\Reconciler` | Daily WHMCS vs Hetzner comparison; floating IP sync. |
+| `Features\Feature` | Base of the per-service feature modules: `Client` + WHMCS `$params`, ownership (`Owned`), uniform `Result` handling. |
+| `Features\Images`, `Firewalls`, `Networks` | Snapshots/backups/ISO, firewall rules, private networks. |
+| `Features\ServerOps`, `Metrics` | Power, rebuild, rescue, rDNS, root password, console; task history, charts, bandwidth. |
 | `Resources\*` | `Tracker` (labels + `mod_hetznercloud_resources` cache), `Owned` (ownership check, ordered cleanup), `FloatingIps`, `PrimaryIps`, `Volumes`, `SshKeys`. |
 | `Queue\Queue`, `Queue\Worker` | Job table, locking, backoff, terminal alert. |
 | `Sync\PriceSync`, `Sync\CatalogSync` | Pricing and catalog refresh with dry-run. |

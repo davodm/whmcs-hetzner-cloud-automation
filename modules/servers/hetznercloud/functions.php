@@ -114,16 +114,7 @@ function hetznercloud_StatusInfo($status)
  */
 function hetznercloud_FormatBytes($bytes, $decimals = 2)
 {
-    $bytes = (float) $bytes;
-
-    if ($bytes <= 0) {
-        return '0 B';
-    }
-
-    $units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-    $power = min((int) floor(log($bytes, 1024)), count($units) - 1);
-
-    return round($bytes / pow(1024, $power), $decimals) . ' ' . $units[$power];
+    return \LastWall\HetznerCloud\Features\Metrics::formatBytes($bytes, (int) $decimals);
 }
 
 /* =========================================================================
@@ -320,8 +311,18 @@ function hetznercloud_Owned($params)
     );
 }
 
+/**
+ * Feature module of the given class (Images, Firewalls, ...) for one service.
+ */
+function hetznercloud_Feature($class, $params)
+{
+    $class = '\\LastWall\\HetznerCloud\\Features\\' . $class;
+
+    return new $class(hetznercloud_Client($params), (array) $params);
+}
+
 /* =========================================================================
- * Power & basic server operations
+ * Server operations (power, rebuild, rescue, rdns, console)
  * ====================================================================== */
 
 /**
@@ -329,23 +330,7 @@ function hetznercloud_Owned($params)
  */
 function hetznercloud_PowerAction($params, $action)
 {
-    $allowed = ['poweron', 'poweroff', 'shutdown', 'reboot', 'reset'];
-
-    if (!in_array($action, $allowed, true)) {
-        return hetznercloud_Fail('Unsupported power action.');
-    }
-
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Action($params, $serverId, $action);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'), $response['data'])
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('ServerOps', $params)->power((string) $action)->toArray();
 }
 
 /**
@@ -353,31 +338,7 @@ function hetznercloud_PowerAction($params, $action)
  */
 function hetznercloud_ResetRootPassword($params)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'reset_password');
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $password = $response['data']['root_password'] ?? '';
-
-    if ($password) {
-        try {
-            Capsule::table('tblhosting')
-                ->where('id', (int) $params['serviceid'])
-                ->update(['username' => 'root', 'password' => (string) hetznercloud_Encrypt($password)]);
-        } catch (\Exception $e) {
-            hetznercloud_LogCall('ResetPassword/Save', $params['serviceid'], $e->getMessage());
-        }
-    }
-
-    return hetznercloud_Ok(hetznercloud_L('password_reset_done'), ['password' => $password]);
+    return hetznercloud_Feature('ServerOps', $params)->resetRootPassword()->toArray();
 }
 
 /**
@@ -385,563 +346,89 @@ function hetznercloud_ResetRootPassword($params)
  */
 function hetznercloud_Rebuild($params, $image)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    if ($image === '' || $image === null) {
-        return hetznercloud_Fail(hetznercloud_L('select_os'));
-    }
-
-    // A mounted ISO takes boot priority and would boot the installer instead of the fresh image.
-    if (!empty(hetznercloud_Server($params, true)['iso'])) {
-        $detach = hetznercloud_Action($params, $serverId, 'detach_iso');
-
-        if ($detach['success'] && !empty($detach['data']['action']['id'])) {
-            hetznercloud_WaitAction($params, $detach['data']['action']['id'], 30);
-        }
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'rebuild', ['image' => $image]);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    if (!empty($response['data']['root_password'])) {
-        try {
-            Capsule::table('tblhosting')
-                ->where('id', (int) $params['serviceid'])
-                ->update(['username' => 'root', 'password' => (string) hetznercloud_Encrypt($response['data']['root_password'])]);
-        } catch (\Exception $e) {
-            hetznercloud_LogCall('Rebuild/Save', $params['serviceid'], $e->getMessage());
-        }
-    }
-
-    return hetznercloud_Ok(hetznercloud_L('rebuild_started'), [
-        'password' => $response['data']['root_password'] ?? '',
-    ]);
+    return hetznercloud_Feature('ServerOps', $params)->rebuild((string) $image)->toArray();
 }
 
-/**
- * Rescue mode.
- */
 function hetznercloud_Rescue($params, $enable, $type = 'linux64')
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    if (!$enable) {
-        $response = hetznercloud_Action($params, $serverId, 'disable_rescue');
-
-        return $response['success']
-            ? hetznercloud_Ok(hetznercloud_L('success'))
-            : hetznercloud_Fail($response['message']);
-    }
-
-    $body = ['type' => in_array($type, ['linux64', 'linux32'], true) ? $type : 'linux64'];
-
-    // Deploy any SSH keys the customer stored, so rescue is key-accessible too.
-    $keys = hetznercloud_ListSshKeys($params);
-    if ($keys['success'] && $keys['data']) {
-        $body['ssh_keys'] = array_column($keys['data'], 'id');
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'enable_rescue', $body);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    return hetznercloud_Ok(hetznercloud_L('rescue_reboot_hint'), [
-        'password' => $response['data']['root_password'] ?? '',
-    ]);
+    return hetznercloud_Feature('ServerOps', $params)->rescue((bool) $enable, (string) $type)->toArray();
 }
 
-/**
- * Reverse DNS for a server IP.
- */
 function hetznercloud_SetServerRdns($params, $ip, $hostname)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'change_dns_ptr', [
-        'ip' => $ip,
-        'dns_ptr' => $hostname !== '' ? $hostname : null,
-    ]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('rdns_saved'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('ServerOps', $params)->setRdns((string) $ip, (string) $hostname)->toArray();
 }
-
-/**
- * Task history for the server.
- */
-function hetznercloud_History($params, $limit = 40)
-{
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Request($params, 'GET', "servers/{$serverId}/actions", null, [
-        'sort' => 'started:desc',
-        'per_page' => min(50, max(1, (int) $limit)),
-    ]);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $actions = [];
-    foreach ((array) ($response['data']['actions'] ?? []) as $action) {
-        $actions[] = [
-            'id' => $action['id'],
-            'command' => $action['command'],
-            'status' => $action['status'],
-            'progress' => $action['progress'] ?? 0,
-            'started' => $action['started'] ?? null,
-            'finished' => $action['finished'] ?? null,
-            'error' => $action['error']['message'] ?? '',
-        ];
-    }
-
-    return hetznercloud_Ok('', $actions);
-}
-
-/* =========================================================================
- * Metrics & bandwidth
- * ====================================================================== */
-
-/**
- * The full metric dashboard in one API call.
- *
- * Hetzner accepts a comma separated type list, so CPU, disk and network all
- * arrive together. Each chart carries exactly one unit - never two scales on
- * one plot - and the series order fixes the colour each series gets.
- *
- * @param int $minutes Window length in minutes (30 minutes to 30 days)
- */
-function hetznercloud_Metrics($params, $minutes = 1440)
-{
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $minutes = max(30, min(43200, (int) $minutes));
-    $end = time();
-    $start = $end - ($minutes * 60);
-
-    $response = hetznercloud_Request($params, 'GET', "servers/{$serverId}/metrics", null, [
-        'type' => 'cpu,disk,network',
-        'start' => gmdate('c', $start),
-        'end' => gmdate('c', $end),
-    ]);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $metrics = (array) ($response['data']['metrics'] ?? []);
-    $series = (array) ($metrics['time_series'] ?? []);
-
-    /** Turn one Hetzner time series into Chart.js points. */
-    $points = function ($key) use ($series) {
-        if (empty($series[$key]['values'])) {
-            return [];
-        }
-
-        $data = [];
-        foreach ($series[$key]['values'] as $point) {
-            $data[] = [
-                'x' => (int) round((float) $point[0]) * 1000,
-                'y' => round((float) $point[1], 3),
-            ];
-        }
-
-        return $data;
-    };
-
-    $definitions = [
-        [
-            'key' => 'cpu',
-            'title' => hetznercloud_L('cpu_usage'),
-            'unit' => 'percent',
-            'series' => [['label' => hetznercloud_L('cpu_usage'), 'key' => 'cpu']],
-        ],
-        [
-            'key' => 'net_bandwidth',
-            'title' => hetznercloud_L('network_traffic'),
-            'unit' => 'bytes',
-            'series' => [
-                ['label' => hetznercloud_L('inbound'), 'key' => 'network.0.bandwidth.in'],
-                ['label' => hetznercloud_L('outbound'), 'key' => 'network.0.bandwidth.out'],
-            ],
-        ],
-        [
-            'key' => 'disk_bandwidth',
-            'title' => hetznercloud_L('disk_io'),
-            'unit' => 'bytes',
-            'series' => [
-                ['label' => hetznercloud_L('read'), 'key' => 'disk.0.bandwidth.read'],
-                ['label' => hetznercloud_L('write'), 'key' => 'disk.0.bandwidth.write'],
-            ],
-        ],
-        [
-            'key' => 'net_packets',
-            'title' => hetznercloud_L('network_packets'),
-            'unit' => 'pps',
-            'series' => [
-                ['label' => hetznercloud_L('inbound'), 'key' => 'network.0.pps.in'],
-                ['label' => hetznercloud_L('outbound'), 'key' => 'network.0.pps.out'],
-            ],
-        ],
-        [
-            'key' => 'disk_iops',
-            'title' => hetznercloud_L('disk_iops'),
-            'unit' => 'iops',
-            'series' => [
-                ['label' => hetznercloud_L('read'), 'key' => 'disk.0.iops.read'],
-                ['label' => hetznercloud_L('write'), 'key' => 'disk.0.iops.write'],
-            ],
-        ],
-    ];
-
-    $charts = [];
-
-    foreach ($definitions as $definition) {
-        $seriesOut = [];
-
-        foreach ($definition['series'] as $entry) {
-            $data = $points($entry['key']);
-
-            if (!$data) {
-                continue;
-            }
-
-            $seriesOut[] = ['label' => $entry['label'], 'data' => $data];
-        }
-
-        if (!$seriesOut) {
-            continue;
-        }
-
-        $charts[] = [
-            'key' => $definition['key'],
-            'title' => $definition['title'],
-            'unit' => $definition['unit'],
-            'series' => $seriesOut,
-        ];
-    }
-
-    return hetznercloud_Ok('', [
-        'charts' => $charts,
-        'start' => $start,
-        'end' => $end,
-        'step' => (float) ($metrics['step'] ?? 0),
-    ]);
-}
-
-/**
- * Traffic counters from the server object.
- */
-function hetznercloud_Bandwidth($params)
-{
-    $server = hetznercloud_Server($params);
-
-    if (!$server) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $included = (float) ($server['included_traffic'] ?? 0);
-    $out = (float) ($server['outgoing_traffic'] ?? 0);
-    $in = (float) ($server['ingoing_traffic'] ?? 0);
-    $used = $out; // Hetzner only bills outgoing traffic.
-
-    return hetznercloud_Ok('', [
-        'included' => $included,
-        'included_h' => hetznercloud_FormatBytes($included),
-        'outgoing' => $out,
-        'outgoing_h' => hetznercloud_FormatBytes($out),
-        'incoming' => $in,
-        'incoming_h' => hetznercloud_FormatBytes($in),
-        'used' => $used,
-        'used_h' => hetznercloud_FormatBytes($used),
-        'remaining' => max(0, $included - $used),
-        'remaining_h' => hetznercloud_FormatBytes(max(0, $included - $used)),
-        'percent' => $included > 0 ? min(100, round(($used / $included) * 100, 1)) : 0,
-    ]);
-}
-
-/* =========================================================================
- * Console
- * ====================================================================== */
 
 /**
  * Request a noVNC session and return the local console URL.
  */
 function hetznercloud_Console($params)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'request_console');
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $wss = $response['data']['wss_url'] ?? '';
-    $password = $response['data']['password'] ?? '';
-
-    if (!$wss || !$password) {
-        return hetznercloud_Fail('Hetzner did not return a console session.');
-    }
-
-    // The credentials stay server-side; the browser only gets a service id.
-    if (session_status() === PHP_SESSION_NONE) {
-        session_start();
-    }
-
-    $_SESSION['hetznercloud_console'][(int) $params['serviceid']] = [
-        'host' => $wss,
-        'password' => $password,
-        'name' => $params['domain'] ?: ('server-' . $serverId),
-        'expires' => time() + 600,
-    ];
-
-    // Relative to the module directory: the caller knows whether it is rendering
-    // in the client area or under /admin/ and prefixes accordingly.
-    return hetznercloud_Ok('', [
-        'path' => 'console.php?service=' . (int) $params['serviceid'],
-    ]);
+    return hetznercloud_Feature('ServerOps', $params)->console()->toArray();
 }
 
 /* =========================================================================
- * Images: backups & snapshots
+ * Task history, metrics & bandwidth
+ * ====================================================================== */
+
+function hetznercloud_History($params, $limit = 40)
+{
+    return hetznercloud_Feature('Metrics', $params)->history((int) $limit)->toArray();
+}
+
+/**
+ * @param int $minutes Window length in minutes (30 minutes to 30 days)
+ */
+function hetznercloud_Metrics($params, $minutes = 1440)
+{
+    return hetznercloud_Feature('Metrics', $params)->charts((int) $minutes)->toArray();
+}
+
+function hetznercloud_Bandwidth($params)
+{
+    return hetznercloud_Feature('Metrics', $params)->bandwidth()->toArray();
+}
+
+/* =========================================================================
+ * Images: backups, snapshots & ISO
  * ====================================================================== */
 
 /**
- * List images of a type belonging to this server/service.
- *
  * @param string $type snapshot|backup
  */
 function hetznercloud_ListImages($params, $type)
 {
-    $serverId = hetznercloud_ServerId($params);
-    $query = ['type' => $type, 'sort' => 'created:desc'];
-
-    if ($type === 'backup') {
-        if (!$serverId) {
-            return hetznercloud_Ok('', []);
-        }
-        $query['bound_to'] = $serverId;
-    } else {
-        $query['label_selector'] = hetznercloud_LabelSelector($params['serviceid'] ?? 0);
-    }
-
-    $result = hetznercloud_Collection($params, 'images', 'images', $query);
-
-    if (!$result['success']) {
-        return hetznercloud_Fail($result['message']);
-    }
-
-    $images = [];
-    foreach ($result['items'] as $image) {
-        $images[] = [
-            'id' => $image['id'],
-            'description' => $image['description'] ?: ('#' . $image['id']),
-            'type' => $image['type'],
-            'status' => $image['status'],
-            'created' => $image['created'] ?? '',
-            'size' => round((float) ($image['image_size'] ?? 0), 2),
-            'disk_size' => $image['disk_size'] ?? 0,
-            'protected' => !empty($image['protection']['delete']),
-        ];
-    }
-
-    if ($type === 'snapshot') {
-        hetznercloud_SyncResources($params['serviceid'] ?? 0, 'snapshot', array_map(function ($i) {
-            return ['id' => $i['id'], 'name' => $i['description']];
-        }, $images));
-    }
-
-    return hetznercloud_Ok('', $images);
+    return hetznercloud_Feature('Images', $params)->list((string) $type)->toArray();
 }
 
-/**
- * Take a snapshot, honouring the product's snapshot limit.
- */
 function hetznercloud_CreateSnapshot($params, $description = '')
 {
-    $serverId = hetznercloud_ServerId($params);
-    $options = hetznercloud_Options($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $existing = hetznercloud_ListImages($params, 'snapshot');
-    $count = $existing['success'] ? count($existing['data']) : 0;
-
-    if ($options['snapshot_limit'] > 0 && $count >= $options['snapshot_limit']) {
-        return hetznercloud_Fail(hetznercloud_L('limit_reached', ['limit' => $options['snapshot_limit']]));
-    }
-
-    if ($options['snapshot_limit'] <= 0) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $description = trim($description) !== ''
-        ? trim($description)
-        : ('snapshot-' . date('Y-m-d-His'));
-
-    $response = hetznercloud_Action($params, $serverId, 'create_image', [
-        'description' => mb_substr($description, 0, 100),
-        'type' => 'snapshot',
-        'labels' => hetznercloud_Labels($params),
-    ]);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $image = $response['data']['image'] ?? [];
-    if (!empty($image['id'])) {
-        hetznercloud_TrackResource($params['serviceid'] ?? 0, 'snapshot', $image['id'], $description);
-    }
-
-    return hetznercloud_Ok(hetznercloud_L('success'), $image);
+    return hetznercloud_Feature('Images', $params)->createSnapshot((string) $description)->toArray();
 }
 
-/**
- * Delete a snapshot owned by this service.
- */
 function hetznercloud_DeleteImage($params, $imageId)
 {
-    if (!hetznercloud_OwnsResource($params, 'images', $imageId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $response = hetznercloud_Request($params, 'DELETE', "images/{$imageId}");
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    hetznercloud_UntrackResource('snapshot', $imageId);
-
-    return hetznercloud_Ok(hetznercloud_L('success'));
+    return hetznercloud_Feature('Images', $params)->delete($imageId)->toArray();
 }
 
-/**
- * Restore a snapshot or backup onto the server (a rebuild from that image).
- */
 function hetznercloud_RestoreImage($params, $imageId)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Request($params, 'GET', "images/{$imageId}");
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $image = $response['data']['image'] ?? [];
-    $boundTo = $image['bound_to'] ?? null;
-    $labelService = (int) ($image['labels']['whmcs_service'] ?? 0);
-
-    if ((int) $boundTo !== (int) $serverId && $labelService !== (int) ($params['serviceid'] ?? -1)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    return hetznercloud_Rebuild($params, (string) $imageId);
+    return hetznercloud_Feature('Images', $params)->restore($imageId)->toArray();
 }
 
-/**
- * Automatic backups on/off.
- */
 function hetznercloud_Backups($params, $enable)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Action($params, $serverId, $enable ? 'enable_backup' : 'disable_backup');
-
-    return $response['success']
-        ? hetznercloud_Ok($enable ? hetznercloud_L('backups_enabled') : hetznercloud_L('backups_disabled'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Images', $params)->backups((bool) $enable)->toArray();
 }
-
-/* =========================================================================
- * ISO
- * ====================================================================== */
 
 function hetznercloud_AttachIso($params, $iso)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    if ($iso === '') {
-        return hetznercloud_Fail('No ISO selected.');
-    }
-
-    // ISOs are architecture specific; Hetzner would accept a mismatch and leave an unbootable disc.
-    $architecture = hetznercloud_Server($params)['server_type']['architecture'] ?? null;
-    foreach (hetznercloud_Isos($params) as $candidate) {
-        if (in_array($iso, [$candidate['name'], (string) $candidate['id']], true)
-            && $candidate['architecture'] && $architecture && $candidate['architecture'] !== $architecture) {
-            return hetznercloud_Fail(hetznercloud_L('iso_arch_mismatch'));
-        }
-    }
-
-    // Hetzner detaches a previously mounted ISO by itself.
-    $response = hetznercloud_Action($params, $serverId, 'attach_iso', ['iso' => $iso]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('iso_mounted_notice'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Images', $params)->attachIso((string) $iso)->toArray();
 }
 
 function hetznercloud_DetachIso($params)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'detach_iso');
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Images', $params)->detachIso()->toArray();
 }
 
 /* =========================================================================
@@ -963,92 +450,22 @@ function hetznercloud_CreateFloatingIp($params, $type = 'ipv4')
  */
 function hetznercloud_OrderFloatingIp($params, $type = 'ipv4')
 {
-    $options = hetznercloud_Options($params);
-    $current = hetznercloud_ListFloatingIps($params);
-    $count = $current['success'] ? count($current['data']) : 0;
-
-    if (empty($options['allow_floating_ips_order']) || $options['floating_ip_limit'] <= 0) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    if ($count >= $options['floating_ip_limit']) {
-        return hetznercloud_Fail(hetznercloud_L('limit_reached', ['limit' => $options['floating_ip_limit']]));
-    }
-
-    if ($options['floating_protocol'] !== 'both' && $type !== $options['floating_protocol']) {
-        $type = $options['floating_protocol'];
-    }
-
-    return hetznercloud_CreateFloatingIp($params, $type);
+    return hetznercloud_FloatingIps($params)->order((string) $type)->toArray();
 }
 
 function hetznercloud_DeleteFloatingIp($params, $ipId)
 {
-    if (!hetznercloud_OwnsResource($params, 'floating_ips', $ipId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $removed = hetznercloud_RemoveFloatingIp($params, $ipId);
-
-    if (!$removed['success']) {
-        return $removed;
-    }
-
-    hetznercloud_UntrackResource('floating_ip', $ipId);
-
-    return hetznercloud_Ok(hetznercloud_L('success'));
-}
-
-/**
- * Unassign a floating IP and wait for Hetzner to finish before deleting it.
- *
- * Since May 2026 DELETE on an assigned IP fails with must_be_unassigned, and
- * unassign is asynchronous, so firing both back to back races.
- */
-function hetznercloud_RemoveFloatingIp($params, $ipId)
-{
-    $error = hetznercloud_Owned($params)->removeFloatingIp($ipId);
-
-    return $error === null ? hetznercloud_Ok() : hetznercloud_Fail($error);
+    return hetznercloud_FloatingIps($params)->delete($ipId)->toArray();
 }
 
 function hetznercloud_AssignFloatingIp($params, $ipId, $assign = true)
 {
-    if (!hetznercloud_OwnsResource($params, 'floating_ips', $ipId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    if (!$assign) {
-        $response = hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/unassign");
-    } else {
-        $serverId = hetznercloud_ServerId($params);
-        if (!$serverId) {
-            return hetznercloud_Fail(hetznercloud_L('server_missing'));
-        }
-        $response = hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/assign", [
-            'server' => (int) $serverId,
-        ]);
-    }
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_FloatingIps($params)->assign($ipId, (bool) $assign)->toArray();
 }
 
 function hetznercloud_FloatingIpRdns($params, $ipId, $ip, $hostname)
 {
-    if (!hetznercloud_OwnsResource($params, 'floating_ips', $ipId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $response = hetznercloud_Request($params, 'POST', "floating_ips/{$ipId}/actions/change_dns_ptr", [
-        'ip' => $ip,
-        'dns_ptr' => $hostname !== '' ? $hostname : null,
-    ]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('rdns_saved'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_FloatingIps($params)->setDnsPtr($ipId, (string) $ip, (string) $hostname)->toArray();
 }
 
 /* =========================================================================
@@ -1076,87 +493,12 @@ function hetznercloud_AssignPrimaryIp($params, $ipId, $assign = true)
 
 function hetznercloud_ListFirewalls($params)
 {
-    $result = hetznercloud_Collection($params, 'firewalls', 'firewalls', [
-        'label_selector' => hetznercloud_LabelSelector($params['serviceid'] ?? 0),
-    ]);
-
-    if (!$result['success']) {
-        return hetznercloud_Fail($result['message']);
-    }
-
-    $serverId = hetznercloud_ServerId($params);
-    $firewalls = [];
-
-    foreach ($result['items'] as $firewall) {
-        $applied = false;
-        foreach ((array) ($firewall['applied_to'] ?? []) as $resource) {
-            if (($resource['type'] ?? '') === 'server' && (int) ($resource['server']['id'] ?? 0) === (int) $serverId) {
-                $applied = true;
-            }
-        }
-
-        $firewalls[] = [
-            'id' => $firewall['id'],
-            'name' => $firewall['name'],
-            'applied' => $applied,
-            'rules' => array_map(function ($rule) {
-                return [
-                    'direction' => $rule['direction'],
-                    'protocol' => $rule['protocol'],
-                    'port' => $rule['port'] ?? '',
-                    'source_ips' => $rule['source_ips'] ?? [],
-                    'destination_ips' => $rule['destination_ips'] ?? [],
-                    'description' => $rule['description'] ?? '',
-                ];
-            }, (array) ($firewall['rules'] ?? [])),
-        ];
-    }
-
-    hetznercloud_SyncResources($params['serviceid'] ?? 0, 'firewall', array_map(function ($f) {
-        return ['id' => $f['id'], 'name' => $f['name']];
-    }, $firewalls));
-
-    return hetznercloud_Ok('', $firewalls);
+    return hetznercloud_Feature('Firewalls', $params)->list()->toArray();
 }
 
 function hetznercloud_CreateFirewall($params, $name, $applyToServer = true)
 {
-    $options = hetznercloud_Options($params);
-
-    if ($options['firewall_limit'] <= 0) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $existing = hetznercloud_ListFirewalls($params);
-    if ($existing['success'] && count($existing['data']) >= $options['firewall_limit']) {
-        return hetznercloud_Fail(hetznercloud_L('limit_reached', ['limit' => $options['firewall_limit']]));
-    }
-
-    $name = hetznercloud_SafeName($name, 'firewall-' . ($params['serviceid'] ?? 0));
-
-    $body = [
-        'name' => $name,
-        'labels' => hetznercloud_Labels($params),
-        'rules' => [],
-    ];
-
-    $serverId = hetznercloud_ServerId($params);
-    if ($applyToServer && $serverId) {
-        $body['apply_to'] = [['type' => 'server', 'server' => ['id' => (int) $serverId]]];
-    }
-
-    $response = hetznercloud_Request($params, 'POST', 'firewalls', $body);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $firewall = $response['data']['firewall'] ?? [];
-    if (!empty($firewall['id'])) {
-        hetznercloud_TrackResource($params['serviceid'] ?? 0, 'firewall', $firewall['id'], $name);
-    }
-
-    return hetznercloud_Ok(hetznercloud_L('success'), $firewall);
+    return hetznercloud_Feature('Firewalls', $params)->create((string) $name, (bool) $applyToServer)->toArray();
 }
 
 /**
@@ -1166,111 +508,17 @@ function hetznercloud_CreateFirewall($params, $name, $applyToServer = true)
  */
 function hetznercloud_SetFirewallRules($params, $firewallId, array $rules)
 {
-    if (!hetznercloud_OwnsResource($params, 'firewalls', $firewallId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $options = hetznercloud_Options($params);
-    $clean = [];
-    $counts = ['in' => 0, 'out' => 0];
-
-    foreach ($rules as $rule) {
-        $direction = ($rule['direction'] ?? 'in') === 'out' ? 'out' : 'in';
-        $protocol = strtolower($rule['protocol'] ?? 'tcp');
-
-        if (!in_array($protocol, ['tcp', 'udp', 'icmp', 'esp', 'gre'], true)) {
-            continue;
-        }
-
-        $counts[$direction]++;
-
-        if ($direction === 'in' && $options['fw_in_limit'] > 0 && $counts['in'] > $options['fw_in_limit']) {
-            return hetznercloud_Fail(hetznercloud_L('limit_reached', ['limit' => $options['fw_in_limit']]));
-        }
-        if ($direction === 'out' && $options['fw_out_limit'] > 0 && $counts['out'] > $options['fw_out_limit']) {
-            return hetznercloud_Fail(hetznercloud_L('limit_reached', ['limit' => $options['fw_out_limit']]));
-        }
-
-        $entry = [
-            'direction' => $direction,
-            'protocol' => $protocol,
-            'description' => mb_substr((string) ($rule['description'] ?? ''), 0, 255),
-        ];
-
-        if (in_array($protocol, ['tcp', 'udp'], true)) {
-            $port = trim((string) ($rule['port'] ?? ''));
-            if ($port === '' || !preg_match('/^(any|\d{1,5}(-\d{1,5})?)$/', $port)) {
-                continue;
-            }
-            $entry['port'] = $port;
-        }
-
-        $ips = array_values(array_filter(array_map('trim', (array) ($rule['ips'] ?? $rule['source_ips'] ?? $rule['destination_ips'] ?? []))));
-        $ips = array_filter($ips, function ($cidr) {
-            return (bool) preg_match('#^[0-9a-f:.]+/\d{1,3}$#i', $cidr);
-        });
-
-        if (!$ips) {
-            $ips = $direction === 'in' ? ['0.0.0.0/0', '::/0'] : ['0.0.0.0/0', '::/0'];
-        }
-
-        if ($direction === 'in') {
-            $entry['source_ips'] = array_values($ips);
-        } else {
-            $entry['destination_ips'] = array_values($ips);
-        }
-
-        $clean[] = $entry;
-    }
-
-    $response = hetznercloud_Request($params, 'POST', "firewalls/{$firewallId}/actions/set_rules", [
-        'rules' => $clean,
-    ]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Firewalls', $params)->setRules($firewallId, $rules)->toArray();
 }
 
 function hetznercloud_ApplyFirewall($params, $firewallId, $apply = true)
 {
-    if (!hetznercloud_OwnsResource($params, 'firewalls', $firewallId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $resource = [['type' => 'server', 'server' => ['id' => (int) $serverId]]];
-
-    $response = $apply
-        ? hetznercloud_Request($params, 'POST', "firewalls/{$firewallId}/actions/apply_to_resources", ['apply_to' => $resource])
-        : hetznercloud_Request($params, 'POST', "firewalls/{$firewallId}/actions/remove_from_resources", ['remove_from' => $resource]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Firewalls', $params)->apply($firewallId, (bool) $apply)->toArray();
 }
 
 function hetznercloud_DeleteFirewall($params, $firewallId)
 {
-    if (!hetznercloud_OwnsResource($params, 'firewalls', $firewallId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    hetznercloud_ApplyFirewall($params, $firewallId, false);
-    $response = hetznercloud_Request($params, 'DELETE', "firewalls/{$firewallId}");
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    hetznercloud_UntrackResource('firewall', $firewallId);
-
-    return hetznercloud_Ok(hetznercloud_L('success'));
+    return hetznercloud_Feature('Firewalls', $params)->delete($firewallId)->toArray();
 }
 
 /* =========================================================================
@@ -1279,175 +527,32 @@ function hetznercloud_DeleteFirewall($params, $firewallId)
 
 function hetznercloud_ListNetworks($params)
 {
-    $result = hetznercloud_Collection($params, 'networks', 'networks', [
-        'label_selector' => hetznercloud_LabelSelector($params['serviceid'] ?? 0),
-    ]);
-
-    if (!$result['success']) {
-        return hetznercloud_Fail($result['message']);
-    }
-
-    $serverId = hetznercloud_ServerId($params);
-    $networks = [];
-
-    foreach ($result['items'] as $network) {
-        $attached = in_array((int) $serverId, array_map('intval', (array) ($network['servers'] ?? [])), true);
-
-        $networks[] = [
-            'id' => $network['id'],
-            'name' => $network['name'],
-            'ip_range' => $network['ip_range'],
-            'attached' => $attached,
-            'subnets' => array_map(function ($subnet) {
-                return [
-                    'type' => $subnet['type'] ?? 'cloud',
-                    'ip_range' => $subnet['ip_range'] ?? '',
-                    'network_zone' => $subnet['network_zone'] ?? '',
-                    'gateway' => $subnet['gateway'] ?? '',
-                ];
-            }, (array) ($network['subnets'] ?? [])),
-            'routes' => array_map(function ($route) {
-                return [
-                    'destination' => $route['destination'] ?? '',
-                    'gateway' => $route['gateway'] ?? '',
-                ];
-            }, (array) ($network['routes'] ?? [])),
-        ];
-    }
-
-    hetznercloud_SyncResources($params['serviceid'] ?? 0, 'network', array_map(function ($n) {
-        return ['id' => $n['id'], 'name' => $n['name']];
-    }, $networks));
-
-    return hetznercloud_Ok('', $networks);
+    return hetznercloud_Feature('Networks', $params)->list()->toArray();
 }
 
 function hetznercloud_CreateNetwork($params, $name, $ipRange = '10.0.0.0/16')
 {
-    $options = hetznercloud_Options($params);
-
-    if ($options['network_limit'] <= 0) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $existing = hetznercloud_ListNetworks($params);
-    if ($existing['success'] && count($existing['data']) >= $options['network_limit']) {
-        return hetznercloud_Fail(hetznercloud_L('limit_reached', ['limit' => $options['network_limit']]));
-    }
-
-    if (!preg_match('#^10\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2}$#', $ipRange)
-        && !preg_match('#^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}/\d{1,2}$#', $ipRange)
-        && !preg_match('#^192\.168\.\d{1,3}\.\d{1,3}/\d{1,2}$#', $ipRange)) {
-        return hetznercloud_Fail('IP range must be inside 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16.');
-    }
-
-    $response = hetznercloud_Request($params, 'POST', 'networks', [
-        'name' => hetznercloud_SafeName($name, 'net-' . ($params['serviceid'] ?? 0)),
-        'ip_range' => $ipRange,
-        'labels' => hetznercloud_Labels($params),
-    ]);
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    $network = $response['data']['network'] ?? [];
-    if (!empty($network['id'])) {
-        hetznercloud_TrackResource($params['serviceid'] ?? 0, 'network', $network['id'], $network['name'] ?? '');
-    }
-
-    return hetznercloud_Ok(hetznercloud_L('success'), $network);
+    return hetznercloud_Feature('Networks', $params)->create((string) $name, (string) $ipRange)->toArray();
 }
 
 function hetznercloud_DeleteNetwork($params, $networkId)
 {
-    if (!hetznercloud_OwnsResource($params, 'networks', $networkId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $response = hetznercloud_Request($params, 'DELETE', "networks/{$networkId}");
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    hetznercloud_UntrackResource('network', $networkId);
-
-    return hetznercloud_Ok(hetznercloud_L('success'));
+    return hetznercloud_Feature('Networks', $params)->delete($networkId)->toArray();
 }
 
 function hetznercloud_NetworkSubnet($params, $networkId, $add, $data = [])
 {
-    if (!hetznercloud_OwnsResource($params, 'networks', $networkId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    if ($add) {
-        $zone = $data['network_zone'] ?? '';
-        if (!$zone) {
-            $options = hetznercloud_Options($params);
-            $zone = hetznercloud_NetworkZoneForLocation($params, $options['location']);
-        }
-
-        $body = [
-            'type' => 'cloud',
-            'network_zone' => $zone,
-            'ip_range' => $data['ip_range'] ?? '',
-        ];
-
-        if ($body['ip_range'] === '') {
-            unset($body['ip_range']);
-        }
-
-        $response = hetznercloud_Request($params, 'POST', "networks/{$networkId}/actions/add_subnet", $body);
-    } else {
-        $response = hetznercloud_Request($params, 'POST', "networks/{$networkId}/actions/delete_subnet", [
-            'ip_range' => $data['ip_range'] ?? '',
-        ]);
-    }
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Networks', $params)->subnet($networkId, (bool) $add, (array) $data)->toArray();
 }
 
 function hetznercloud_NetworkRoute($params, $networkId, $add, $destination, $gateway)
 {
-    if (!hetznercloud_OwnsResource($params, 'networks', $networkId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $action = $add ? 'add_route' : 'delete_route';
-
-    $response = hetznercloud_Request($params, 'POST', "networks/{$networkId}/actions/{$action}", [
-        'destination' => $destination,
-        'gateway' => $gateway,
-    ]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Networks', $params)->route($networkId, (bool) $add, (string) $destination, (string) $gateway)->toArray();
 }
 
 function hetznercloud_NetworkAttach($params, $networkId, $attach = true)
 {
-    if (!hetznercloud_OwnsResource($params, 'networks', $networkId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return hetznercloud_Fail(hetznercloud_L('server_missing'));
-    }
-
-    $action = $attach ? 'attach_to_network' : 'detach_from_network';
-
-    $response = hetznercloud_Action($params, $serverId, $action, ['network' => (int) $networkId]);
-
-    return $response['success']
-        ? hetznercloud_Ok(hetznercloud_L('success'))
-        : hetznercloud_Fail($response['message']);
+    return hetznercloud_Feature('Networks', $params)->attach($networkId, (bool) $attach)->toArray();
 }
 
 /**
@@ -1455,13 +560,7 @@ function hetznercloud_NetworkAttach($params, $networkId, $attach = true)
  */
 function hetznercloud_NetworkZoneForLocation($params, $locationName)
 {
-    foreach (hetznercloud_Locations($params) as $location) {
-        if ($location['name'] === $locationName && $location['network_zone']) {
-            return $location['network_zone'];
-        }
-    }
-
-    return 'eu-central';
+    return hetznercloud_Feature('Networks', $params)->zoneForLocation((string) $locationName);
 }
 
 /* =========================================================================
@@ -1470,32 +569,7 @@ function hetznercloud_NetworkZoneForLocation($params, $locationName)
 
 function hetznercloud_ListVolumes($params)
 {
-    $result = hetznercloud_Collection($params, 'volumes', 'volumes', [
-        'label_selector' => hetznercloud_LabelSelector($params['serviceid'] ?? 0),
-    ]);
-
-    if (!$result['success']) {
-        return hetznercloud_Fail($result['message']);
-    }
-
-    $volumes = [];
-    foreach ($result['items'] as $volume) {
-        $volumes[] = [
-            'id' => $volume['id'],
-            'name' => $volume['name'],
-            'size' => $volume['size'],
-            'format' => $volume['format'] ?? '',
-            'linux_device' => $volume['linux_device'] ?? '',
-            'server' => $volume['server'] ?? null,
-            'location' => $volume['location']['name'] ?? '',
-        ];
-    }
-
-    hetznercloud_SyncResources($params['serviceid'] ?? 0, 'volume', array_map(function ($v) {
-        return ['id' => $v['id'], 'name' => $v['name']];
-    }, $volumes));
-
-    return hetznercloud_Ok('', $volumes);
+    return (new \LastWall\HetznerCloud\Resources\Volumes(hetznercloud_Client($params), (array) $params))->list()->toArray();
 }
 
 /* =========================================================================
@@ -1504,30 +578,7 @@ function hetznercloud_ListVolumes($params)
 
 function hetznercloud_ListSshKeys($params)
 {
-    $result = hetznercloud_Collection($params, 'ssh_keys', 'ssh_keys', [
-        'label_selector' => hetznercloud_LabelSelector($params['serviceid'] ?? 0),
-    ]);
-
-    if (!$result['success']) {
-        return hetznercloud_Fail($result['message']);
-    }
-
-    $keys = [];
-    foreach ($result['items'] as $key) {
-        $keys[] = [
-            'id' => $key['id'],
-            'name' => $key['name'],
-            'fingerprint' => $key['fingerprint'],
-            'public_key' => $key['public_key'],
-            'created' => $key['created'] ?? '',
-        ];
-    }
-
-    hetznercloud_SyncResources($params['serviceid'] ?? 0, 'ssh_key', array_map(function ($k) {
-        return ['id' => $k['id'], 'name' => $k['name']];
-    }, $keys));
-
-    return hetznercloud_Ok('', $keys);
+    return (new \LastWall\HetznerCloud\Resources\SshKeys(hetznercloud_Client($params), (array) $params))->list()->toArray();
 }
 
 function hetznercloud_CreateSshKey($params, $name, $publicKey)
@@ -1538,19 +589,7 @@ function hetznercloud_CreateSshKey($params, $name, $publicKey)
 
 function hetznercloud_DeleteSshKey($params, $keyId)
 {
-    if (!hetznercloud_OwnsResource($params, 'ssh_keys', $keyId)) {
-        return hetznercloud_Fail(hetznercloud_L('feature_disabled'));
-    }
-
-    $response = hetznercloud_Request($params, 'DELETE', "ssh_keys/{$keyId}");
-
-    if (!$response['success']) {
-        return hetznercloud_Fail($response['message']);
-    }
-
-    hetznercloud_UntrackResource('ssh_key', $keyId);
-
-    return hetznercloud_Ok(hetznercloud_L('success'));
+    return (new \LastWall\HetznerCloud\Resources\SshKeys(hetznercloud_Client($params), (array) $params))->delete($keyId)->toArray();
 }
 
 /* =========================================================================

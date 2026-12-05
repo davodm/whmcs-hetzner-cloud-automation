@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LastWall\HetznerCloud\Resources;
 
 use LastWall\HetznerCloud\Api\Client;
+use LastWall\HetznerCloud\Support\Env;
 use LastWall\HetznerCloud\Support\Result;
 use LastWall\HetznerCloud\Whmcs\ConfigOptions;
 use LastWall\HetznerCloud\Whmcs\Services;
@@ -82,7 +83,84 @@ final class FloatingIps
             Tracker::track($this->serviceId(), 'floating_ip', $ip['id'], $ip['ip'] ?? '');
         }
 
-        return Result::ok(\LastWall\HetznerCloud\Support\Env::t('success'), $ip);
+        return Result::ok(Env::t('success'), $ip);
+    }
+
+    /** Customer-initiated order, limited by the product setting. */
+    public function order(string $type = 'ipv4'): Result
+    {
+        $options = ConfigOptions::resolve($this->params);
+
+        if (empty($options['allow_floating_ips_order']) || $options['floating_ip_limit'] <= 0) {
+            return Result::fail(Env::t('feature_disabled'));
+        }
+
+        $current = $this->list();
+
+        if ($current->success && count((array) $current->data) >= $options['floating_ip_limit']) {
+            return Result::fail(Env::t('limit_reached', ['limit' => $options['floating_ip_limit']]));
+        }
+
+        return $this->create($options['floating_protocol'] !== 'both' ? $options['floating_protocol'] : $type);
+    }
+
+    public function delete(int|string $id): Result
+    {
+        $owned = $this->owned();
+
+        if (!$owned->owns('floating_ips', $id)) {
+            return Result::fail(Env::t('feature_disabled'));
+        }
+
+        $error = $owned->removeFloatingIp($id);
+
+        if ($error !== null) {
+            return Result::fail($error);
+        }
+
+        Tracker::untrack('floating_ip', $id);
+
+        return Result::ok(Env::t('success'));
+    }
+
+    public function assign(int|string $id, bool $assign = true): Result
+    {
+        if (!$this->owned()->owns('floating_ips', $id)) {
+            return Result::fail(Env::t('feature_disabled'));
+        }
+
+        if (!$assign) {
+            $response = $this->client->request('POST', "floating_ips/{$id}/actions/unassign");
+        } else {
+            $serverId = Services::serverId($this->params);
+
+            if (!$serverId) {
+                return Result::fail(Env::t('server_missing'));
+            }
+
+            $response = $this->client->request('POST', "floating_ips/{$id}/actions/assign", ['server' => $serverId]);
+        }
+
+        return $response['success'] ? Result::ok(Env::t('success')) : Result::fail((string) $response['message']);
+    }
+
+    public function setDnsPtr(int|string $id, string $ip, string $hostname): Result
+    {
+        if (!$this->owned()->owns('floating_ips', $id)) {
+            return Result::fail(Env::t('feature_disabled'));
+        }
+
+        $response = $this->client->request('POST', "floating_ips/{$id}/actions/change_dns_ptr", [
+            'ip' => $ip,
+            'dns_ptr' => $hostname !== '' ? $hostname : null,
+        ]);
+
+        return $response['success'] ? Result::ok(Env::t('rdns_saved')) : Result::fail((string) $response['message']);
+    }
+
+    private function owned(): Owned
+    {
+        return new Owned($this->client, $this->serviceId(), Services::serverId($this->params));
     }
 
     /**

@@ -122,6 +122,22 @@ final class Client
     }
 
     /**
+     * Fire a server action.
+     *
+     * @param array<string,mixed> $body
+     *
+     * @return array{success:bool,code:int,data:array<mixed>,message:string,error_code?:string}
+     */
+    public function serverAction(int|string|null $serverId, string $action, array $body = []): array
+    {
+        if (!$serverId) {
+            return ['success' => false, 'code' => 0, 'data' => [], 'message' => 'Server ID is missing.'];
+        }
+
+        return $this->request('POST', "servers/{$serverId}/actions/{$action}", $body ?: new \stdClass());
+    }
+
+    /**
      * GET a collection, following pagination.
      *
      * @param array<string,mixed> $query

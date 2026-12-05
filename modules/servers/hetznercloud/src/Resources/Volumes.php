@@ -18,6 +18,36 @@ final class Volumes
     {
     }
 
+    public function list(): Result
+    {
+        $serviceId = (int) ($this->params['serviceid'] ?? 0);
+        $result = $this->client->collection('volumes', 'volumes', ['label_selector' => Tracker::selector($serviceId)]);
+
+        if (!$result['success']) {
+            return Result::fail((string) $result['message']);
+        }
+
+        $volumes = [];
+        foreach ($result['items'] as $volume) {
+            $volumes[] = [
+                'id' => $volume['id'],
+                'name' => $volume['name'],
+                'size' => $volume['size'],
+                'format' => $volume['format'] ?? '',
+                'linux_device' => $volume['linux_device'] ?? '',
+                'server' => $volume['server'] ?? null,
+                'location' => $volume['location']['name'] ?? '',
+            ];
+        }
+
+        Tracker::sync($serviceId, 'volume', array_map(
+            static fn (array $v): array => ['id' => $v['id'], 'name' => $v['name']],
+            $volumes
+        ));
+
+        return Result::ok('', $volumes);
+    }
+
     public function create(int $size, string $format = 'ext4', bool $automount = false): Result
     {
         $serverId = Services::serverId($this->params);

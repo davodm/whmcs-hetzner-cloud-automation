@@ -8,6 +8,7 @@ modules/servers/hetznercloud/cache/
 .env
 /whmcs/
 /vendor/
+/composer.lock
 /.cache/
 .phpunit.result.cache
 .phpunit.cache/
