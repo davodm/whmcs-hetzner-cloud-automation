@@ -3,7 +3,7 @@
 [![Latest release](https://img.shields.io/github/v/release/lastwall/whmcs-hetzner-cloud-automation?style=flat&color=blue)](https://github.com/lastwall/whmcs-hetzner-cloud-automation/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![WHMCS 8 & 9](https://img.shields.io/badge/WHMCS-8.x%20%7C%209.x-1a4d8f.svg)](#-requirements)
-[![PHP 7.4 – 8.3](https://img.shields.io/badge/PHP-7.4%20%E2%80%93%208.3-777bb4.svg)](#-requirements)
+[![PHP 8.2+](https://img.shields.io/badge/PHP-8.2%2B-777bb4.svg)](#-requirements)
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg)](#-contributing)
 
 A complete, free provisioning module for **Hetzner Cloud**. Orders provision a real server, and your
@@ -42,6 +42,7 @@ from an API token — including generating one WHMCS product per Hetzner plan, p
 - [Turning features on and off](#-turning-features-on-and-off)
 - [Selling add-ons](#-selling-add-ons)
 - [The metrics dashboard](#-the-metrics-dashboard)
+- [Fork additions](#-fork-additions)
 - [Upgrading from 2.x](#-upgrading-from-2x)
 - [Requirements](#-requirements)
 - [Security](#-security)
@@ -327,6 +328,35 @@ protanopia). Dark mode uses its own steps of the same hues rather than an automa
 
 ---
 
+## 🍴 Fork additions
+
+This fork of `lastwall/whmcs-hetzner-cloud-automation` fixes Hetzner API drift and adds background processing. See [CHANGELOG.md](CHANGELOG.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+- **Cron and queue.** `hooks.php` runs the job queue after every WHMCS cron (`AfterCronJob`) and a reconcile plus price/catalog sync daily (`DailyCronJob`). WHMCS cron must run at least every 5 minutes. Failed jobs retry with backoff and, after 6 attempts, land in the Activity Log. The addon **Status** tab lists pending/failed jobs with a retry button.
+- **Async create.** Create returns right after the Hetzner `POST`; waiting, backups, volumes and floating IPs finish in the worker. Disable with setting `async_create=off`.
+- **Safe terminate.** Floating IPs are unassigned and awaited, extras deleted, then the server. If anything is left the service is kept (error shown) and a retry is queued. Disable extras cleanup with `terminate_cleanup=off`.
+- **Non-payment flow.** Suspend is a single `poweroff`, unsuspend a `poweron`; both idempotent.
+- **Pricing.** Net prices from `/pricing` per location, converted with `tblcurrencies`. Addon buttons: **Dry run** (diff only) and **Sync now**.
+- **Catalog.** Types, locations and images are refreshed daily; deprecated or per-location unavailable plans are never offered for new orders. Existing services are untouched.
+- **IPv6-only.** Product option `ip_protocol = ipv6` creates the server without IPv4. Panel handles missing IPv4.
+- **Primary IPs.** List, assign, unassign and rDNS, using the 2026 `assignee_type` semantics.
+- **Floating IP sync.** Daily reconcile mirrors labelled Hetzner floating IPs into the service's assigned IPs.
+- **Fixes.** `datacenter` field removed (uses `location`), `429`/`Retry-After` handling, `ChangePackage` pre-checks (irreversible disk upgrade, location availability) and power-state restore, suspended clients cannot power on.
+
+### Development
+
+```bash
+composer install
+vendor/bin/phpunit            # unit tests, no network
+vendor/bin/phpstan analyse    # level 8
+php tests/smoke/live.php      # live Hetzner; needs a Read & Write token in .env
+docker compose up -d          # WHMCS 9.0.9 on :8089 (see docker/)
+```
+
+The live smoke test refuses to run in a project that has servers it did not create, labels everything `whmcs_smoke=<id>`, tears down in `finally` and fails if a labelled resource survives.
+
+---
+
 ## ⬆️ Upgrading from 2.x
 
 3.0 is a rewrite. Read this before upgrading a live install.
@@ -354,7 +384,7 @@ not appear in the client panel's lists until they are recreated or manually labe
 | | |
 |---|---|
 | WHMCS | 8.x and 9.x (module API 1.1) |
-| PHP | 7.4 → 8.3 |
+| PHP | 8.2+ (tested 8.2, 8.3, 8.4) |
 | Extensions | cURL, JSON, OpenSSL |
 | Hetzner | API token with **Read & Write** permission |
 | Network | Outbound HTTPS to `api.hetzner.cloud`; the console needs a browser that can reach `wss://*.hetzner.cloud` |

@@ -145,10 +145,10 @@ final class Services
      */
     public static function moduleServices(): array
     {
-        return Capsule::table('tblhosting')
+        return array_values(Capsule::table('tblhosting')
             ->join('tblproducts', 'tblproducts.id', '=', 'tblhosting.packageid')
             ->where('tblproducts.servertype', 'hetznercloud')
             ->get(['tblhosting.id', 'tblhosting.userid', 'tblhosting.packageid', 'tblhosting.domainstatus', 'tblhosting.dedicatedip', 'tblhosting.assignedips'])
-            ->values()->all();
+            ->all());
     }
 }

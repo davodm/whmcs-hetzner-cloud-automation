@@ -151,8 +151,8 @@ final class Queue
     /** @return list<\stdClass> */
     public static function recent(int $limit = 50): array
     {
-        return Capsule::table(self::TABLE)->whereIn('status', ['pending', 'failed'])
-            ->orderByDesc('id')->limit($limit)->get()->values()->all();
+        return array_values(Capsule::table(self::TABLE)->whereIn('status', ['pending', 'failed'])
+            ->orderByDesc('id')->limit($limit)->get()->all());
     }
 
     /** Drop finished jobs older than $days; failed ones stay for the admin. */

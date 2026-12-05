@@ -280,7 +280,6 @@ final class Client
             'error' => curl_error($ch),
             'headers' => $headers,
         ];
-        curl_close($ch);
 
         return $result;
     }
