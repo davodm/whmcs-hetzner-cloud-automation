@@ -201,76 +201,17 @@ function hetznercloud_CreateAccount($params)
 
 function hetznercloud_SuspendAccount($params)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return 'Error: Server ID is missing.';
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'poweroff');
-
-    return $response['success'] ? 'success' : 'Error: ' . $response['message'];
+    return hetznercloud_Provisioner($params)->suspend();
 }
 
 function hetznercloud_UnsuspendAccount($params)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return 'Error: Server ID is missing.';
-    }
-
-    $response = hetznercloud_Action($params, $serverId, 'poweron');
-
-    return $response['success'] ? 'success' : 'Error: ' . $response['message'];
+    return hetznercloud_Provisioner($params)->unsuspend();
 }
 
 function hetznercloud_TerminateAccount($params)
 {
-    $serverId = hetznercloud_ServerId($params);
-
-    if (!$serverId) {
-        return 'Error: Server ID is missing.';
-    }
-
-    // Billable extras are removed first and the server last. If anything is
-    // left over we stop and report it: WHMCS then keeps the service so the
-    // admin sees the failure, instead of the extras being orphaned and billed.
-    if (hetznercloud_Setting('terminate_cleanup', 'on') === 'on') {
-        $errors = hetznercloud_DestroyResources($params);
-        $remaining = hetznercloud_RemainingResources($params);
-
-        if ($errors || $remaining) {
-            hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, [
-                'errors' => $errors,
-                'remaining' => $remaining,
-            ]);
-
-            return 'Error: cleanup incomplete, server kept. ' . implode('; ', array_merge($errors, $remaining));
-        }
-    }
-
-    $response = hetznercloud_Request($params, 'DELETE', "servers/{$serverId}");
-
-    if (!$response['success'] && $response['code'] !== 404) {
-        return 'Error: ' . $response['message'];
-    }
-
-    hetznercloud_UntrackService($params['serviceid'] ?? 0);
-
-    $fieldId = hetznercloud_CustomFieldId('serverID', $params['pid'] ?? 0);
-    if ($fieldId) {
-        try {
-            Capsule::table('tblcustomfieldsvalues')
-                ->where('fieldid', $fieldId)
-                ->where('relid', (int) $params['serviceid'])
-                ->update(['value' => '']);
-        } catch (\Exception $e) {
-            // non fatal
-        }
-    }
-
-    return 'success';
+    return hetznercloud_Provisioner($params)->terminate();
 }
 
 /**
@@ -278,56 +219,7 @@ function hetznercloud_TerminateAccount($params)
  */
 function hetznercloud_ChangePackage($params)
 {
-    $options = hetznercloud_Options($params);
-    $server = hetznercloud_Server($params, true);
-
-    if (!$server) {
-        return 'Error: Server ID is missing.';
-    }
-
-    $current = $server['server_type']['name'] ?? '';
-
-    if ($current === $options['type']) {
-        // Plan unchanged - reconcile the add-ons instead.
-        hetznercloud_ReconcileAddons($params, $options);
-        return 'success';
-    }
-
-    // Refuse before anything is powered off: a disk upgrade is irreversible, so
-    // a plan smaller than the server's disk can never be applied.
-    $location = $server['location']['name'] ?? $options['location'];
-    $target = null;
-
-    foreach (hetznercloud_ServerTypes($params, $location) as $type) {
-        if ($type['name'] === $options['type']) {
-            $target = $type;
-        }
-    }
-
-    if (!$target) {
-        if (hetznercloud_TypeAvailable($params, $options['type'], $location) === false) {
-            return "Error: server type {$options['type']} is not available in {$location}.";
-        }
-        // Catalogue unreachable: Hetzner itself still validates the request.
-    }
-
-    $currentDisk = (int) ($server['primary_disk_size'] ?? ($server['server_type']['disk'] ?? 0));
-    $targetDisk = $target ? (int) $target['disk'] : 0;
-
-    if ($target && $targetDisk < $currentDisk) {
-        return "Error: {$options['type']} has a {$targetDisk} GB disk but this server's disk is already "
-            . "{$currentDisk} GB (disk upgrades cannot be undone), so it cannot move to that plan.";
-    }
-
-    $result = hetznercloud_ChangeType($params, $options['type'], $targetDisk > $currentDisk);
-
-    if (!$result['success']) {
-        return 'Error: ' . $result['message'];
-    }
-
-    hetznercloud_ReconcileAddons($params, $options);
-
-    return 'success';
+    return hetznercloud_Provisioner($params)->changePlan();
 }
 
 /**
@@ -335,21 +227,7 @@ function hetznercloud_ChangePackage($params)
  */
 function hetznercloud_ReconcileAddons($params, $options)
 {
-    $server = hetznercloud_Server($params, true);
-
-    if (!$server) {
-        return;
-    }
-
-    $backupsOn = !empty($server['backup_window']);
-
-    if ($options['backups'] && !$backupsOn) {
-        hetznercloud_Backups($params, true);
-    } elseif (!$options['backups'] && $backupsOn) {
-        hetznercloud_Backups($params, false);
-    }
-
-    hetznercloud_ReconcileFloatingIps($params, $options);
+    hetznercloud_Provisioner($params)->reconcileAddons((array) $options);
 }
 
 /**
@@ -360,39 +238,7 @@ function hetznercloud_ReconcileAddons($params, $options)
  */
 function hetznercloud_ReconcileFloatingIps($params, $options)
 {
-    $current = hetznercloud_ListFloatingIps($params);
-
-    if (!$current['success']) {
-        return;
-    }
-
-    $protocol = $options['floating_protocol'];
-    $wanted = [
-        'ipv4' => in_array($protocol, ['ipv4', 'both'], true) ? max(0, (int) $options['floating_ips']) : 0,
-        'ipv6' => in_array($protocol, ['ipv6', 'both'], true) ? max(0, (int) $options['floating_ips']) : 0,
-    ];
-
-    foreach ($wanted as $type => $want) {
-        $owned = array_values(array_filter($current['data'], function ($ip) use ($type) {
-            return $ip['type'] === $type;
-        }));
-
-        for ($i = count($owned); $i < $want; $i++) {
-            hetznercloud_CreateFloatingIp($params, $type);
-        }
-
-        // Newest first: the oldest addresses are the ones customers have in DNS.
-        usort($owned, function ($a, $b) {
-            return $b['id'] <=> $a['id'];
-        });
-
-        foreach (array_slice($owned, 0, max(0, count($owned) - $want)) as $surplus) {
-            // Already label-scoped to this service by the list call above.
-            if (hetznercloud_RemoveFloatingIp($params, $surplus['id'])['success']) {
-                hetznercloud_UntrackResource('floating_ip', $surplus['id']);
-            }
-        }
-    }
+    hetznercloud_FloatingIps($params)->reconcile((array) $options, hetznercloud_Owned($params));
 }
 
 /**

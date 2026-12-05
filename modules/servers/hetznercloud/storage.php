@@ -167,6 +167,14 @@ function hetznercloud_InstallTables()
             });
         }
 
+        if (!Capsule::schema()->hasTable('mod_hetznercloud_cache')) {
+            Capsule::schema()->create('mod_hetznercloud_cache', function ($table) {
+                $table->string('cache_key', 64)->primary();
+                $table->longText('value');
+                $table->integer('updated_at')->default(0);
+            });
+        }
+
         $done = true;
     } catch (\Exception $e) {
         hetznercloud_LogCall('InstallTables', '', $e->getMessage());
@@ -185,35 +193,12 @@ function hetznercloud_InstallTables()
  */
 function hetznercloud_Setting($key, $default = null, $forget = false)
 {
-    static $cache = null;
-
     if ($forget) {
-        $cache = null;
+        \LastWall\HetznerCloud\Whmcs\Settings::forget();
         return $default;
     }
 
-    if ($cache === null) {
-        $cache = [];
-
-        // Values managed from Addons > Hetzner Cloud (WHMCS stores them here).
-        try {
-            foreach (Capsule::table('tbladdonmodules')->where('module', 'hetznercloud')->get() as $row) {
-                $cache[$row->setting] = $row->value;
-            }
-        } catch (\Exception $e) {
-            // addon not activated - fine
-        }
-
-        try {
-            foreach (Capsule::table('mod_hetznercloud_settings')->get() as $row) {
-                $cache[$row->setting] = $row->value;
-            }
-        } catch (\Exception $e) {
-            // table not created yet - fine
-        }
-    }
-
-    return array_key_exists($key, $cache) ? $cache[$key] : $default;
+    return \LastWall\HetznerCloud\Whmcs\Settings::get((string) $key, $default);
 }
 
 /**
@@ -221,19 +206,7 @@ function hetznercloud_Setting($key, $default = null, $forget = false)
  */
 function hetznercloud_SetSetting($key, $value)
 {
-    try {
-        Capsule::table('mod_hetznercloud_settings')->updateOrInsert(
-            ['setting' => $key],
-            ['value' => is_scalar($value) ? (string) $value : json_encode($value)]
-        );
-
-        hetznercloud_Setting(null, null, true);
-
-        return true;
-    } catch (\Exception $e) {
-        hetznercloud_LogCall('SetSetting', $key, $e->getMessage());
-        return false;
-    }
+    return \LastWall\HetznerCloud\Whmcs\Settings::set((string) $key, $value);
 }
 
 /* -------------------------------------------------------------------------
@@ -253,33 +226,7 @@ function hetznercloud_SetSetting($key, $value)
  */
 function hetznercloud_FeatureDefinitions()
 {
-    return [
-        'power' => ['label' => 'Power controls', 'group' => 'Server', 'default' => 1],
-        'reset_password' => ['label' => 'Reset root password', 'group' => 'Server', 'default' => 1],
-        'console' => ['label' => 'noVNC console', 'group' => 'Server', 'default' => 1],
-        'rebuild' => ['label' => 'Rebuild / reinstall OS', 'group' => 'Server', 'default' => 1],
-        'rescue' => ['label' => 'Rescue mode', 'group' => 'Server', 'default' => 1],
-        'iso' => ['label' => 'Mount ISO images', 'group' => 'Server', 'default' => 1],
-        'change_plan' => ['label' => 'Change plan link', 'group' => 'Server', 'default' => 1],
-
-        'graphs' => ['label' => 'CPU / disk / network graphs', 'group' => 'Monitoring', 'default' => 1],
-        'bandwidth' => ['label' => 'Bandwidth usage', 'group' => 'Monitoring', 'default' => 1],
-        'history' => ['label' => 'Task history', 'group' => 'Monitoring', 'default' => 1],
-
-        'backups' => ['label' => 'Show backups', 'group' => 'Data', 'default' => 1],
-        'backups_manage' => ['label' => 'Let the client switch backups on/off', 'group' => 'Data', 'default' => 0, 'billable' => true],
-        'snapshots' => ['label' => 'Snapshots', 'group' => 'Data', 'default' => 1],
-        'volumes' => ['label' => 'Show attached volumes', 'group' => 'Data', 'default' => 1],
-
-        'floating_ips' => ['label' => 'Show floating IPs', 'group' => 'Network', 'default' => 1],
-        'floating_ips_order' => ['label' => 'Let the client order floating IPs', 'group' => 'Network', 'default' => 0, 'billable' => true],
-        'rdns' => ['label' => 'Reverse DNS (IPv4 + IPv6)', 'group' => 'Network', 'default' => 1],
-        'networks' => ['label' => 'Private networks', 'group' => 'Network', 'default' => 1],
-        'firewall' => ['label' => 'Firewalls', 'group' => 'Network', 'default' => 1],
-
-        'ssh' => ['label' => 'SSH keys', 'group' => 'Access', 'default' => 1],
-        'addons' => ['label' => 'Add-ons / upgrade tab', 'group' => 'Access', 'default' => 1],
-    ];
+    return \LastWall\HetznerCloud\Whmcs\Settings::featureDefinitions();
 }
 
 /**
@@ -287,14 +234,7 @@ function hetznercloud_FeatureDefinitions()
  */
 function hetznercloud_LimitDefinitions()
 {
-    return [
-        'snapshot_limit' => ['label' => 'Snapshots', 'configoption' => 12, 'default' => 3],
-        'firewall_limit' => ['label' => 'Firewalls', 'configoption' => 13, 'default' => 2],
-        'fw_in_limit' => ['label' => 'Inbound rules per firewall', 'configoption' => 14, 'default' => 10],
-        'fw_out_limit' => ['label' => 'Outbound rules per firewall', 'configoption' => 15, 'default' => 20],
-        'network_limit' => ['label' => 'Private networks', 'configoption' => 16, 'default' => 1],
-        'floating_ip_limit' => ['label' => 'Floating IPs the client may hold', 'configoption' => 9, 'default' => null],
-    ];
+    return \LastWall\HetznerCloud\Whmcs\Settings::limitDefinitions();
 }
 
 /**
@@ -304,23 +244,7 @@ function hetznercloud_LimitDefinitions()
  */
 function hetznercloud_ProductOverrides($productId)
 {
-    $saved = json_decode((string) hetznercloud_Setting('product_' . (int) $productId, ''), true);
-    $saved = is_array($saved) ? $saved : [];
-
-    $features = [];
-    foreach (hetznercloud_FeatureDefinitions() as $key => $definition) {
-        $features[$key] = array_key_exists($key, $saved['features'] ?? [])
-            ? (bool) $saved['features'][$key]
-            : (bool) $definition['default'];
-    }
-
-    $limits = [];
-    foreach (hetznercloud_LimitDefinitions() as $key => $definition) {
-        $value = $saved['limits'][$key] ?? null;
-        $limits[$key] = ($value === null || $value === '') ? null : max(0, (int) $value);
-    }
-
-    return ['features' => $features, 'limits' => $limits];
+    return \LastWall\HetznerCloud\Whmcs\Settings::productOverrides((int) $productId);
 }
 
 /**
@@ -328,18 +252,7 @@ function hetznercloud_ProductOverrides($productId)
  */
 function hetznercloud_SaveProductOverrides($productId, array $features, array $limits)
 {
-    $clean = ['features' => [], 'limits' => []];
-
-    foreach (hetznercloud_FeatureDefinitions() as $key => $definition) {
-        $clean['features'][$key] = !empty($features[$key]) ? 1 : 0;
-    }
-
-    foreach (hetznercloud_LimitDefinitions() as $key => $definition) {
-        $value = $limits[$key] ?? '';
-        $clean['limits'][$key] = ($value === '' || $value === null) ? null : max(0, (int) $value);
-    }
-
-    return hetznercloud_SetSetting('product_' . (int) $productId, json_encode($clean));
+    return \LastWall\HetznerCloud\Whmcs\Settings::saveProductOverrides((int) $productId, $features, $limits);
 }
 
 /* -------------------------------------------------------------------------
@@ -351,19 +264,7 @@ function hetznercloud_SaveProductOverrides($productId, array $features, array $l
  */
 function hetznercloud_Labels($params)
 {
-    $labels = [
-        'whmcs' => 'true',
-        'whmcs_service' => (string) ($params['serviceid'] ?? '0'),
-    ];
-
-    if (!empty($params['clientsdetails']['userid'])) {
-        $labels['whmcs_client'] = (string) $params['clientsdetails']['userid'];
-    }
-    if (!empty($params['pid'])) {
-        $labels['whmcs_product'] = (string) $params['pid'];
-    }
-
-    return $labels;
+    return \LastWall\HetznerCloud\Resources\Tracker::labels($params);
 }
 
 /**
@@ -371,7 +272,7 @@ function hetznercloud_Labels($params)
  */
 function hetznercloud_LabelSelector($serviceId)
 {
-    return 'whmcs_service==' . (int) $serviceId;
+    return \LastWall\HetznerCloud\Resources\Tracker::selector((int) $serviceId);
 }
 
 /* -------------------------------------------------------------------------
@@ -383,26 +284,7 @@ function hetznercloud_LabelSelector($serviceId)
  */
 function hetznercloud_TrackResource($serviceId, $type, $resourceId, $name = '', $meta = [])
 {
-    if (!$serviceId || !$resourceId) {
-        return false;
-    }
-
-    try {
-        Capsule::table('mod_hetznercloud_resources')->updateOrInsert(
-            ['type' => $type, 'resource_id' => (string) $resourceId],
-            [
-                'serviceid' => (int) $serviceId,
-                'name' => mb_substr((string) $name, 0, 190),
-                'meta' => json_encode($meta),
-                'created_at' => time(),
-                'updated_at' => time(),
-            ]
-        );
-        return true;
-    } catch (\Exception $e) {
-        hetznercloud_LogCall('TrackResource', "{$type}/{$resourceId}", $e->getMessage());
-        return false;
-    }
+    return \LastWall\HetznerCloud\Resources\Tracker::track((int) $serviceId, (string) $type, $resourceId, (string) $name, (array) $meta);
 }
 
 /**
@@ -410,15 +292,7 @@ function hetznercloud_TrackResource($serviceId, $type, $resourceId, $name = '', 
  */
 function hetznercloud_UntrackResource($type, $resourceId)
 {
-    try {
-        Capsule::table('mod_hetznercloud_resources')
-            ->where('type', $type)
-            ->where('resource_id', (string) $resourceId)
-            ->delete();
-        return true;
-    } catch (\Exception $e) {
-        return false;
-    }
+    return \LastWall\HetznerCloud\Resources\Tracker::untrack((string) $type, $resourceId);
 }
 
 /**
@@ -426,12 +300,7 @@ function hetznercloud_UntrackResource($type, $resourceId)
  */
 function hetznercloud_UntrackService($serviceId)
 {
-    try {
-        Capsule::table('mod_hetznercloud_resources')->where('serviceid', (int) $serviceId)->delete();
-        return true;
-    } catch (\Exception $e) {
-        return false;
-    }
+    return \LastWall\HetznerCloud\Resources\Tracker::untrackService((int) $serviceId);
 }
 
 /**
@@ -441,28 +310,7 @@ function hetznercloud_UntrackService($serviceId)
  */
 function hetznercloud_TrackedResources($serviceId, $type = null)
 {
-    try {
-        $query = Capsule::table('mod_hetznercloud_resources')->where('serviceid', (int) $serviceId);
-
-        if ($type !== null) {
-            $query->where('type', $type);
-        }
-
-        $rows = [];
-        foreach ($query->orderBy('id')->get() as $row) {
-            $rows[] = [
-                'id' => $row->id,
-                'type' => $row->type,
-                'resource_id' => $row->resource_id,
-                'name' => $row->name,
-                'meta' => json_decode((string) $row->meta, true) ?: [],
-            ];
-        }
-
-        return $rows;
-    } catch (\Exception $e) {
-        return [];
-    }
+    return \LastWall\HetznerCloud\Resources\Tracker::tracked((int) $serviceId, $type === null ? null : (string) $type);
 }
 
 /**
@@ -470,14 +318,7 @@ function hetznercloud_TrackedResources($serviceId, $type = null)
  */
 function hetznercloud_ResourceOwner($type, $resourceId)
 {
-    try {
-        return (int) Capsule::table('mod_hetznercloud_resources')
-            ->where('type', $type)
-            ->where('resource_id', (string) $resourceId)
-            ->value('serviceid');
-    } catch (\Exception $e) {
-        return 0;
-    }
+    return \LastWall\HetznerCloud\Resources\Tracker::owner((string) $type, $resourceId);
 }
 
 /**
@@ -487,29 +328,5 @@ function hetznercloud_ResourceOwner($type, $resourceId)
  */
 function hetznercloud_SyncResources($serviceId, $type, array $items)
 {
-    try {
-        $keep = [];
-
-        foreach ($items as $item) {
-            if (empty($item['id'])) {
-                continue;
-            }
-            $keep[] = (string) $item['id'];
-            hetznercloud_TrackResource($serviceId, $type, $item['id'], $item['name'] ?? '', []);
-        }
-
-        $query = Capsule::table('mod_hetznercloud_resources')
-            ->where('serviceid', (int) $serviceId)
-            ->where('type', $type);
-
-        if ($keep) {
-            $query->whereNotIn('resource_id', $keep);
-        }
-
-        $query->delete();
-
-        return true;
-    } catch (\Exception $e) {
-        return false;
-    }
+    return \LastWall\HetznerCloud\Resources\Tracker::sync((int) $serviceId, (string) $type, $items);
 }

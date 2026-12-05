@@ -12,6 +12,7 @@ if (!defined("WHMCS")) {
 
 use WHMCS\Database\Capsule;
 
+require_once __DIR__ . '/src/autoload.php';
 require_once __DIR__ . '/storage.php';
 
 if (!defined('HETZNERCLOUD_MAX_RETRIES')) {
@@ -139,7 +140,6 @@ function hetznercloud_ApiTimeout()
         : 20;
 
     $timeout = max(5, min(60, $configured ?: 20));
-
     $limit = (int) ini_get('max_execution_time');
 
     if ($limit > 0) {
@@ -151,171 +151,30 @@ function hetznercloud_ApiTimeout()
 }
 
 /**
- * Perform one HTTP exchange. The only place that touches cURL, so tests can
- * replace it by setting $GLOBALS['HETZNERCLOUD_TRANSPORT'] to a callable with
- * the same signature.
- *
- * @return array{raw:string,code:int,error:string,headers:array<string,string>}
+ * API client for a set of module params.
  */
-function hetznercloud_Send($method, $url, $token, $body = null)
+function hetznercloud_Client($params = [])
 {
-    if (!empty($GLOBALS['HETZNERCLOUD_TRANSPORT']) && is_callable($GLOBALS['HETZNERCLOUD_TRANSPORT'])) {
-        return call_user_func($GLOBALS['HETZNERCLOUD_TRANSPORT'], $method, $url, $token, $body);
-    }
-
-    $headers = [];
-    $ch = curl_init();
-    curl_setopt_array($ch, [
-        CURLOPT_URL => $url,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CUSTOMREQUEST => $method,
-        CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $token,
-            'Content-Type: application/json',
-            'Accept: application/json',
-            'User-Agent: WHMCS-HetznerCloud/' . (defined('HETZNERCLOUD_VERSION') ? HETZNERCLOUD_VERSION : '3.0.0'),
-        ],
-        CURLOPT_TIMEOUT => hetznercloud_ApiTimeout(),
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_NOSIGNAL => true,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_HEADERFUNCTION => function ($handle, $line) use (&$headers) {
-            $parts = explode(':', $line, 2);
-            if (count($parts) === 2) {
-                $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
-            }
-            return strlen($line);
-        },
-    ]);
-
-    if ($body !== null && in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
-    }
-
-    $raw = curl_exec($ch);
-    $result = [
-        'raw' => is_string($raw) ? $raw : '',
-        'code' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
-        'error' => curl_error($ch),
-        'headers' => $headers,
-    ];
-    curl_close($ch);
-
-    return $result;
-}
-
-/**
- * Sleep between polls and retries. Tests override it through
- * $GLOBALS['HETZNERCLOUD_SLEEP'] so they never actually wait.
- */
-function hetznercloud_Sleep($seconds)
-{
-    if (!empty($GLOBALS['HETZNERCLOUD_SLEEP']) && is_callable($GLOBALS['HETZNERCLOUD_SLEEP'])) {
-        call_user_func($GLOBALS['HETZNERCLOUD_SLEEP'], $seconds);
-        return;
-    }
-
-    sleep((int) ceil($seconds));
+    return new \LastWall\HetznerCloud\Api\Client(hetznercloud_Token($params), hetznercloud_ApiTimeout());
 }
 
 /**
  * Seconds to wait before retry number $attempt (0-based).
- *
- * Uses Retry-After when Hetzner sends it, otherwise exponential backoff.
- * Capped so a hostile or broken header cannot stall a web request.
  */
 function hetznercloud_RetryDelay($attempt, array $headers = [])
 {
-    $after = (string) ($headers['retry-after'] ?? '');
-
-    $delay = ctype_digit($after) ? (int) $after : 2 ** $attempt;
-
-    return max(1, min(10, $delay));
+    return \LastWall\HetznerCloud\Api\Client::retryDelay((int) $attempt, $headers);
 }
 
 /**
  * Perform a request against the Hetzner Cloud API.
- *
- * @param array  $params WHMCS module params (used for the token)
- * @param string $method GET|POST|PUT|DELETE
- * @param string $path   e.g. "servers/123/actions/poweron"
- * @param array|null $body JSON body for write requests
- * @param array  $query  Query string parameters
  *
  * @return array{success:bool,code:int,data:array,message:string,error_code?:string}
  *         error_code is Hetzner's machine-readable error.code on failures
  */
 function hetznercloud_Request($params, $method, $path, $body = null, $query = [])
 {
-    $token = hetznercloud_Token($params);
-
-    if (!$token) {
-        return [
-            'success' => false,
-            'code' => 0,
-            'data' => [],
-            'message' => 'Hetzner API token is not configured. Set the Access Hash on the server entry.',
-        ];
-    }
-
-    $method = strtoupper($method);
-    $url = HETZNERCLOUD_API_BASE . '/' . ltrim($path, '/');
-
-    if ($query) {
-        $url .= (strpos($url, '?') === false ? '?' : '&') . http_build_query($query);
-    }
-
-    // Retry policy: 429 is always safe to retry (the request was refused, not
-    // run) and honours Retry-After. 5xx and connection failures are retried
-    // for GET only, because replaying a POST could create a second server.
-    $attempt = 0;
-
-    do {
-        $sent = hetznercloud_Send($method, $url, $token, $body);
-        $raw = $sent['raw'];
-        $code = $sent['code'];
-        $curlError = $sent['error'];
-
-        $retryable = $code === 429
-            || ($method === 'GET' && ($curlError !== '' || ($code >= 500 && $code <= 599)));
-
-        if (!$retryable || $attempt >= HETZNERCLOUD_MAX_RETRIES) {
-            break;
-        }
-
-        hetznercloud_Sleep(hetznercloud_RetryDelay($attempt, $sent['headers'] ?? []));
-        $attempt++;
-    } while (true);
-
-    if ($curlError) {
-        hetznercloud_LogCall("{$method} {$path}", $body, ['curl_error' => $curlError]);
-        return [
-            'success' => false,
-            'code' => 0,
-            'data' => [],
-            'message' => 'Connection error: ' . $curlError,
-        ];
-    }
-
-    $data = json_decode($raw, true);
-    if (!is_array($data)) {
-        $data = [];
-    }
-
-    hetznercloud_LogCall("{$method} {$path}", $body, $data + ['http_code' => $code]);
-
-    if ($code >= 200 && $code < 300) {
-        return ['success' => true, 'code' => $code, 'data' => $data, 'message' => ''];
-    }
-
-    return [
-        'success' => false,
-        'code' => $code,
-        'error_code' => (string) ($data['error']['code'] ?? ''),
-        'data' => $data,
-        'message' => hetznercloud_ErrorMessage($data, $code, $raw),
-    ];
+    return hetznercloud_Client($params)->request($method, $path, $body, $query);
 }
 
 /**
@@ -323,36 +182,7 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
  */
 function hetznercloud_ErrorMessage($data, $code, $raw = '')
 {
-    if (isset($data['error']['message'])) {
-        $message = $data['error']['message'];
-
-        if (!empty($data['error']['details']['fields'])) {
-            $fields = [];
-            foreach ($data['error']['details']['fields'] as $field) {
-                $fields[] = ($field['name'] ?? '?') . ': ' . implode(', ', (array) ($field['messages'] ?? []));
-            }
-            $message .= ' (' . implode('; ', $fields) . ')';
-        }
-
-        return $message;
-    }
-
-    $message = 'Hetzner API returned HTTP ' . $code;
-
-    if ($code === 401 || $code === 403) {
-        return $message . ' - the API token was rejected. Generate a Read & Write token in the '
-            . 'Hetzner Console (Project > Security > API tokens) and paste it again.';
-    }
-
-    // No JSON error object means something other than the API answered
-    // (proxy, firewall, captive portal). Show what actually came back.
-    $snippet = trim(strip_tags((string) $raw));
-
-    if ($snippet !== '') {
-        return $message . ' - ' . mb_substr(preg_replace('/\s+/', ' ', $snippet), 0, 200);
-    }
-
-    return $message . ' with an empty response body.';
+    return \LastWall\HetznerCloud\Api\Client::errorMessage((array) $data, (int) $code, (string) $raw);
 }
 
 /**
@@ -360,18 +190,7 @@ function hetznercloud_ErrorMessage($data, $code, $raw = '')
  */
 function hetznercloud_LogCall($action, $request, $response)
 {
-    if (!function_exists('logModuleCall')) {
-        return;
-    }
-
-    logModuleCall(
-        'hetznercloud',
-        $action,
-        is_scalar($request) ? (string) $request : json_encode($request),
-        is_scalar($response) ? (string) $response : json_encode($response),
-        '',
-        ['/Bearer\s+\S+/i']
-    );
+    \LastWall\HetznerCloud\Support\Env::log($action, $request, $response);
 }
 
 /**
@@ -381,28 +200,7 @@ function hetznercloud_LogCall($action, $request, $response)
  */
 function hetznercloud_Collection($params, $path, $key, $query = [])
 {
-    $items = [];
-    $page = 1;
-
-    do {
-        $response = hetznercloud_Request($params, 'GET', $path, null, $query + [
-            'page' => $page,
-            'per_page' => 50,
-        ]);
-
-        if (!$response['success']) {
-            return ['success' => false, 'items' => [], 'message' => $response['message']];
-        }
-
-        foreach ((array) ($response['data'][$key] ?? []) as $item) {
-            $items[] = $item;
-        }
-
-        $next = $response['data']['meta']['pagination']['next_page'] ?? null;
-        $page = $next;
-    } while ($next && $page <= 40);
-
-    return ['success' => true, 'items' => $items, 'message' => ''];
+    return hetznercloud_Client($params)->collection($path, $key, $query);
 }
 
 /**
@@ -424,32 +222,7 @@ function hetznercloud_Action($params, $serverId, $action, $body = [])
  */
 function hetznercloud_WaitAction($params, $actionId, $timeout = 60)
 {
-    if (!$actionId) {
-        return false;
-    }
-
-    $deadline = time() + $timeout;
-
-    while (time() < $deadline) {
-        $response = hetznercloud_Request($params, 'GET', "actions/{$actionId}");
-
-        if (!$response['success']) {
-            return false;
-        }
-
-        $status = $response['data']['action']['status'] ?? 'running';
-
-        if ($status === 'success') {
-            return true;
-        }
-        if ($status === 'error') {
-            return false;
-        }
-
-        hetznercloud_Sleep(2);
-    }
-
-    return false;
+    return hetznercloud_Client($params)->waitAction($actionId, (int) $timeout);
 }
 
 /* -------------------------------------------------------------------------
@@ -457,59 +230,11 @@ function hetznercloud_WaitAction($params, $actionId, $timeout = 60)
  * ---------------------------------------------------------------------- */
 
 /**
- * Cache directory, created on demand.
+ * Reference-data catalogue for a set of module params.
  */
-function hetznercloud_CacheDir()
+function hetznercloud_Catalog($params = [])
 {
-    $dir = __DIR__ . '/cache';
-
-    if (!is_dir($dir)) {
-        @mkdir($dir, 0755, true);
-    }
-
-    // Keep the cache unreadable over HTTP on hosts that serve the modules
-    // directory directly.
-    if (!is_file($dir . '/index.html')) {
-        @file_put_contents($dir . '/index.html', '');
-    }
-    if (!is_file($dir . '/.htaccess')) {
-        @file_put_contents($dir . '/.htaccess', "Require all denied\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n");
-    }
-
-    return $dir;
-}
-
-/**
- * Read-through file cache.
- *
- * @param string   $key      Cache key
- * @param int      $ttl      Seconds
- * @param callable $callback Returns the fresh value
- */
-function hetznercloud_Cached($key, $ttl, callable $callback)
-{
-    $file = hetznercloud_CacheDir() . '/' . preg_replace('/[^a-z0-9_\-]/i', '_', $key) . '.json';
-
-    if (is_readable($file) && (time() - filemtime($file)) < $ttl) {
-        $cached = json_decode(file_get_contents($file), true);
-        if (is_array($cached) && $cached !== []) {
-            return $cached;
-        }
-    }
-
-    $fresh = $callback();
-
-    if (is_array($fresh) && $fresh !== []) {
-        @file_put_contents($file, json_encode($fresh));
-    } elseif (is_readable($file)) {
-        // API hiccup: keep serving the stale copy rather than an empty list.
-        $stale = json_decode(file_get_contents($file), true);
-        if (is_array($stale) && $stale !== []) {
-            return $stale;
-        }
-    }
-
-    return is_array($fresh) ? $fresh : [];
+    return new \LastWall\HetznerCloud\Catalog\Catalog(hetznercloud_Client($params));
 }
 
 /**
@@ -517,233 +242,38 @@ function hetznercloud_Cached($key, $ttl, callable $callback)
  */
 function hetznercloud_ClearCache()
 {
-    $files = glob(hetznercloud_CacheDir() . '/*.json') ?: [];
-
-    foreach ($files as $file) {
-        @unlink($file);
-    }
-
-    return count($files);
+    return \LastWall\HetznerCloud\Catalog\Cache::clear();
 }
 
 /**
- * Names of the locations a server type can still be ordered in.
- *
- * Hetzner lists each location with its own `deprecation`; a location whose
- * `unavailable_after` has passed is dropped. Falls back to the priced
- * locations when the API gives no per-location list.
- *
- * @param string[] $pricedLocations
- *
- * @return string[]
- */
-function hetznercloud_TypeLocations(array $type, array $pricedLocations)
-{
-    if (empty($type['locations']) || !is_array($type['locations'])) {
-        return $pricedLocations;
-    }
-
-    $names = [];
-    foreach ($type['locations'] as $entry) {
-        $until = $entry['deprecation']['unavailable_after'] ?? null;
-        if ($until && strtotime($until) <= time()) {
-            continue;
-        }
-        if (!empty($entry['name'])) {
-            $names[] = $entry['name'];
-        }
-    }
-
-    return $names;
-}
-
-/**
- * Whether a server type can be ordered in a location. Null when the catalogue
- * could not be loaded, so an API outage never blocks provisioning on its own.
+ * @see \LastWall\HetznerCloud\Catalog\Catalog::typeAvailable()
  */
 function hetznercloud_TypeAvailable($params, $type, $location)
 {
-    $all = hetznercloud_ServerTypes($params);
-
-    if (!$all) {
-        return null;
-    }
-
-    foreach (hetznercloud_ServerTypes($params, $location) as $candidate) {
-        if ($candidate['name'] === $type) {
-            return true;
-        }
-    }
-
-    return false;
+    return hetznercloud_Catalog($params)->typeAvailable((string) $type, (string) $location);
 }
 
 /**
- * All server types, sorted by price. Prices are Hetzner net EUR per month
- * (WHMCS adds its own tax).
- *
- * Given a $location, only plans sold there are returned and 'price' is that
- * location's price; otherwise 'price' is the cheapest location's. Every entry
- * also carries 'prices' (location => net monthly) and 'locations'.
+ * All server types, sorted by price (net EUR per month); see Catalog::serverTypes().
  */
 function hetznercloud_ServerTypes($params = [], $location = null)
 {
-    $all = hetznercloud_Cached('server_types', 86400, function () use ($params) {
-        $result = hetznercloud_Collection($params, 'server_types', 'server_types');
-
-        if (!$result['success']) {
-            return [];
-        }
-
-        $types = [];
-        foreach ($result['items'] as $type) {
-            if (!empty($type['deprecated']) || !empty($type['deprecation'])) {
-                continue;
-            }
-
-            $prices = [];
-            foreach ((array) ($type['prices'] ?? []) as $entry) {
-                $monthly = (float) ($entry['price_monthly']['net'] ?? 0);
-                if ($monthly > 0 && !empty($entry['location'])) {
-                    $prices[$entry['location']] = $monthly;
-                }
-            }
-
-            $types[] = [
-                'id' => $type['id'],
-                'name' => $type['name'],
-                'description' => $type['description'] ?? $type['name'],
-                'cores' => $type['cores'] ?? 0,
-                'memory' => $type['memory'] ?? 0,
-                'disk' => $type['disk'] ?? 0,
-                'cpu_type' => $type['cpu_type'] ?? '',
-                'architecture' => $type['architecture'] ?? 'x86',
-                'price' => $prices ? min($prices) : 0.0,
-                'prices' => $prices,
-                'locations' => hetznercloud_TypeLocations($type, array_keys($prices)),
-            ];
-        }
-
-        return $types;
-    });
-
-    if ($location !== null && $location !== '') {
-        $all = array_values(array_filter(array_map(function ($type) use ($location) {
-            if (!in_array($location, $type['locations'], true)) {
-                return null;
-            }
-            $type['price'] = $type['prices'][$location] ?? $type['price'];
-
-            return $type;
-        }, $all)));
-    }
-
-    usort($all, function ($a, $b) {
-        return $a['price'] <=> $b['price'];
-    });
-
-    return $all;
+    return hetznercloud_Catalog($params)->serverTypes($location === null ? null : (string) $location);
 }
 
-/**
- * Locations with city/country metadata.
- */
 function hetznercloud_Locations($params = [])
 {
-    return hetznercloud_Cached('locations', 86400, function () use ($params) {
-        $result = hetznercloud_Collection($params, 'locations', 'locations');
-
-        if (!$result['success']) {
-            return [];
-        }
-
-        $locations = [];
-        foreach ($result['items'] as $location) {
-            $locations[] = [
-                'id' => $location['id'],
-                'name' => $location['name'],
-                'description' => $location['description'] ?? $location['name'],
-                'city' => $location['city'] ?? '',
-                'country' => $location['country'] ?? '',
-                'network_zone' => $location['network_zone'] ?? '',
-            ];
-        }
-
-        return $locations;
-    });
+    return hetznercloud_Catalog($params)->locations();
 }
 
-/**
- * Public OS / app images.
- */
 function hetznercloud_Images($params = [])
 {
-    return hetznercloud_Cached('images', 43200, function () use ($params) {
-        $images = [];
-
-        foreach (['system', 'app'] as $type) {
-            $result = hetznercloud_Collection($params, 'images', 'images', [
-                'type' => $type,
-                'status' => 'available',
-                'include_deprecated' => 'false',
-                'sort' => 'name:asc',
-            ]);
-
-            if (!$result['success']) {
-                continue;
-            }
-
-            foreach ($result['items'] as $image) {
-                if (!empty($image['deprecated']) || !empty($image['deprecation'])) {
-                    continue;
-                }
-
-                $images[] = [
-                    'id' => $image['id'],
-                    'name' => $image['name'] ?: (string) $image['id'],
-                    'description' => $image['description'] ?? $image['name'],
-                    'type' => $image['type'],
-                    'os_flavor' => $image['os_flavor'] ?? '',
-                    'os_version' => $image['os_version'] ?? '',
-                    'architecture' => $image['architecture'] ?? 'x86',
-                    'rapid_deploy' => !empty($image['rapid_deploy']),
-                ];
-            }
-        }
-
-        return $images;
-    });
+    return hetznercloud_Catalog($params)->images();
 }
 
-/**
- * Bootable ISO images.
- */
 function hetznercloud_Isos($params = [])
 {
-    return hetznercloud_Cached('isos', 86400, function () use ($params) {
-        $result = hetznercloud_Collection($params, 'isos', 'isos');
-
-        if (!$result['success']) {
-            return [];
-        }
-
-        $isos = [];
-        foreach ($result['items'] as $iso) {
-            $isos[] = [
-                'id' => $iso['id'],
-                'name' => $iso['name'] ?: (string) $iso['id'],
-                'description' => $iso['description'] ?? '',
-                'type' => $iso['type'] ?? 'public',
-                'architecture' => $iso['architecture'] ?? null,
-            ];
-        }
-
-        usort($isos, function ($a, $b) {
-            return strcasecmp($a['description'], $b['description']);
-        });
-
-        return $isos;
-    });
+    return hetznercloud_Catalog($params)->isos();
 }
 
 /* -------------------------------------------------------------------------
@@ -829,9 +359,5 @@ function hetznercloud_ImagePairs($params = [])
  */
 function hetznercloud_Pricing($params = [])
 {
-    return hetznercloud_Cached('pricing', 86400, function () use ($params) {
-        $response = hetznercloud_Request($params, 'GET', 'pricing');
-
-        return $response['success'] ? (array) ($response['data']['pricing'] ?? []) : [];
-    });
+    return hetznercloud_Catalog($params)->pricing();
 }
