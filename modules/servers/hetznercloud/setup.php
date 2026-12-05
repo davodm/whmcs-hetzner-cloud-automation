@@ -329,11 +329,13 @@ function hetznercloud_ConfigurableOptionDefinitions($params = [], $includeServer
 }
 
 /**
- * Monthly gross price Hetzner charges for one floating IP.
+ * Monthly net EUR price Hetzner charges for one IPv4 address, preferring the
+ * given location's price and falling back to the cheapest listed.
  */
-function hetznercloud_FloatingIpCost($params = [])
+function hetznercloud_FloatingIpCost($params = [], $location = null)
 {
     $pricing = hetznercloud_Pricing($params);
+    $found = [];
 
     foreach (['floating_ips', 'primary_ips'] as $key) {
         foreach ((array) ($pricing[$key] ?? []) as $entry) {
@@ -341,18 +343,63 @@ function hetznercloud_FloatingIpCost($params = [])
                 continue;
             }
             foreach ((array) ($entry['prices'] ?? []) as $price) {
-                $gross = (float) ($price['price_monthly']['gross'] ?? 0);
-                if ($gross > 0) {
-                    return $gross;
+                $net = (float) ($price['price_monthly']['net'] ?? 0);
+                if ($net > 0) {
+                    $found[$price['location'] ?? ''] = $found[$price['location'] ?? ''] ?? $net;
                 }
             }
         }
+
+        if ($found) {
+            break;
+        }
+    }
+
+    if ($location !== null && isset($found[$location])) {
+        return $found[$location];
+    }
+
+    if ($found) {
+        return min($found);
     }
 
     // Legacy shape, then a sane default if the price list is unavailable.
-    $legacy = (float) ($pricing['floating_ip']['price_monthly']['gross'] ?? 0);
+    $legacy = (float) ($pricing['floating_ip']['price_monthly']['net'] ?? 0);
 
-    return $legacy > 0 ? $legacy : 0.60;
+    return $legacy > 0 ? $legacy : 0.50;
+}
+
+/**
+ * Convert a Hetzner EUR amount into every WHMCS currency.
+ *
+ * WHMCS stores each currency's rate relative to the default currency. EUR is
+ * found in tblcurrencies; when it is not configured, the default currency is
+ * assumed to be EUR.
+ *
+ * @return array<int,float> currency id => amount
+ */
+function hetznercloud_ConvertEur($eur)
+{
+    $currencies = Capsule::table('tblcurrencies')->get(['id', 'code', 'rate', 'default']);
+
+    if (!count($currencies)) {
+        return [1 => round($eur, 2)];
+    }
+
+    $eurRate = 1.0;
+    foreach ($currencies as $currency) {
+        if (strtoupper((string) $currency->code) === 'EUR' && (float) $currency->rate > 0) {
+            $eurRate = (float) $currency->rate;
+        }
+    }
+
+    $amounts = [];
+    foreach ($currencies as $currency) {
+        $rate = !empty($currency->default) ? 1.0 : ((float) $currency->rate ?: 1.0);
+        $amounts[(int) $currency->id] = round($eur / $eurRate * $rate, 2);
+    }
+
+    return $amounts;
 }
 
 /**
@@ -374,19 +421,9 @@ function hetznercloud_SetSubOptionPrice($subId, $monthly, $onlyIfUnset = true)
         }
     }
 
-    $currencies = Capsule::table('tblcurrencies')->get(['id', 'rate', 'default']);
-
-    if (!count($currencies)) {
-        $currencies = [(object) ['id' => 1, 'rate' => 1, 'default' => 1]];
-    }
-
-    foreach ($currencies as $currency) {
-        $isDefault = !empty($currency->default);
-        $rate = (float) ($currency->rate ?: 1);
-        $price = round($monthly * ($isDefault ? 1 : ($rate ?: 1)), 2);
-
+    foreach (hetznercloud_ConvertEur((float) $monthly) as $currencyId => $price) {
         Capsule::table('tblpricing')->updateOrInsert(
-            ['type' => 'configoptions', 'currency' => (int) $currency->id, 'relid' => (int) $subId],
+            ['type' => 'configoptions', 'currency' => $currencyId, 'relid' => (int) $subId],
             ['monthly' => $price]
         );
     }
@@ -450,7 +487,7 @@ function hetznercloud_PriceGeneratedOptions($groupId, array $prices, $params = [
     }
 
     // Floating IPs are billed per address, per month.
-    $priced['Floating IPs'] = round(hetznercloud_FloatingIpCost($params) * $markup, 2);
+    $priced['Floating IPs'] = round(hetznercloud_FloatingIpCost($params, $prices['location'] ?? null) * $markup, 2);
 
     foreach ($priced as $optionName => $price) {
         if ($price <= 0) {
@@ -759,20 +796,13 @@ function hetznercloud_EnsureProductGroup($name)
  */
 function hetznercloud_SetProductPricing($productId, $monthly, $setupFee = 0)
 {
-    $currencies = Capsule::table('tblcurrencies')->get(['id', 'rate', 'default']);
+    $setups = hetznercloud_ConvertEur((float) $setupFee);
 
-    if (!count($currencies)) {
-        $currencies = [(object) ['id' => 1, 'rate' => 1, 'default' => 1]];
-    }
-
-    foreach ($currencies as $currency) {
-        $rate = (float) ($currency->rate ?: 1);
-        $isDefault = !empty($currency->default);
-        $price = round($monthly * ($isDefault ? 1 : ($rate ?: 1)), 2);
-        $setup = round($setupFee * ($isDefault ? 1 : ($rate ?: 1)), 2);
+    foreach (hetznercloud_ConvertEur((float) $monthly) as $currencyId => $price) {
+        $setup = $setups[$currencyId];
 
         Capsule::table('tblpricing')->updateOrInsert(
-            ['type' => 'product', 'currency' => (int) $currency->id, 'relid' => (int) $productId],
+            ['type' => 'product', 'currency' => $currencyId, 'relid' => (int) $productId],
             [
                 'msetupfee' => $setup,
                 'qsetupfee' => -1,
@@ -849,7 +879,7 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
 {
     $type = null;
 
-    foreach (hetznercloud_ServerTypes() as $candidate) {
+    foreach (hetznercloud_ServerTypes([], $choices['location'] ?? null) as $candidate) {
         if ($candidate['name'] === $typeName) {
             $type = $candidate;
             break;
@@ -857,7 +887,7 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
     }
 
     if (!$type) {
-        return ['success' => false, 'message' => "Unknown server type \"{$typeName}\".", 'pid' => 0];
+        return ['success' => false, 'message' => "Unknown server type \"{$typeName}\" (or not sold in the chosen location).", 'pid' => 0];
     }
 
     try {
@@ -923,7 +953,7 @@ function hetznercloud_CreateProductFromType($typeName, array $choices)
 
         // Hand the sale price down so backups and floating IPs get real prices
         // instead of being free upgrades in the cart.
-        $setup = hetznercloud_SetupProduct($pid, [], ['monthly' => $monthly, 'markup' => $markup]);
+        $setup = hetznercloud_SetupProduct($pid, [], ['monthly' => $monthly, 'markup' => $markup, 'location' => $choices['location'] ?? null]);
 
         return [
             'success' => true,

@@ -594,7 +594,7 @@ function hetznercloud_AddonTabCreate($token)
     }
 
     echo '<div class="hc-card"><h3>Create products from Hetzner plans</h3>'
-        . '<p class="hc-muted">Every non-deprecated server type Hetzner offers, with its own monthly gross price. '
+        . '<p class="hc-muted">Every non-deprecated server type Hetzner offers, with its own monthly net price. '
         . 'Pick a group, location, image and markup, then create one plan or all of them at once. Each new product '
         . 'is fully wired: module, server group, custom fields, configurable options and pricing. Running it twice '
         . 'will not duplicate anything.</p>';
@@ -665,9 +665,9 @@ function hetznercloud_AddonTabCreate($token)
     echo '</tbody></table></div>';
 
     echo '<p style="margin-top:14px"><button class="hc-btn hc-btn--accent" type="submit">Create selected products</button>'
-        . '<span class="hc-muted" style="margin-inline-start:10px">Prices are Hetzner gross EUR'
+        . '<span class="hc-muted" style="margin-inline-start:10px">Prices are Hetzner net EUR (before tax)'
         . ($currency && strtoupper($currency) !== 'EUR'
-            ? ', written into your default currency (' . hetznercloud_E($currency) . ') without conversion — review after import'
+            ? ', converted into each WHMCS currency with its configured rate (default ' . hetznercloud_E($currency) . ')'
             : '')
         . '.</span></p>';
 

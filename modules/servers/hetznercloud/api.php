@@ -489,11 +489,16 @@ function hetznercloud_ClearCache()
 }
 
 /**
- * All server types, sorted by price.
+ * All server types, sorted by price. Prices are Hetzner net EUR per month
+ * (WHMCS adds its own tax).
+ *
+ * Given a $location, only plans sold there are returned and 'price' is that
+ * location's price; otherwise 'price' is the cheapest location's. Every entry
+ * also carries 'prices' (location => net monthly) and 'locations'.
  */
-function hetznercloud_ServerTypes($params = [])
+function hetznercloud_ServerTypes($params = [], $location = null)
 {
-    return hetznercloud_Cached('server_types', 86400, function () use ($params) {
+    $all = hetznercloud_Cached('server_types', 86400, function () use ($params) {
         $result = hetznercloud_Collection($params, 'server_types', 'server_types');
 
         if (!$result['success']) {
@@ -506,11 +511,11 @@ function hetznercloud_ServerTypes($params = [])
                 continue;
             }
 
-            $price = 0.0;
+            $prices = [];
             foreach ((array) ($type['prices'] ?? []) as $entry) {
-                $monthly = (float) ($entry['price_monthly']['gross'] ?? 0);
-                if ($monthly && (!$price || $monthly < $price)) {
-                    $price = $monthly;
+                $monthly = (float) ($entry['price_monthly']['net'] ?? 0);
+                if ($monthly > 0 && !empty($entry['location'])) {
+                    $prices[$entry['location']] = $monthly;
                 }
             }
 
@@ -523,16 +528,31 @@ function hetznercloud_ServerTypes($params = [])
                 'disk' => $type['disk'] ?? 0,
                 'cpu_type' => $type['cpu_type'] ?? '',
                 'architecture' => $type['architecture'] ?? 'x86',
-                'price' => $price,
+                'price' => $prices ? min($prices) : 0.0,
+                'prices' => $prices,
+                'locations' => array_keys($prices),
             ];
         }
 
-        usort($types, function ($a, $b) {
-            return $a['price'] <=> $b['price'];
-        });
-
         return $types;
     });
+
+    if ($location !== null && $location !== '') {
+        $all = array_values(array_filter(array_map(function ($type) use ($location) {
+            if (!isset($type['prices'][$location])) {
+                return null;
+            }
+            $type['price'] = $type['prices'][$location];
+
+            return $type;
+        }, $all)));
+    }
+
+    usort($all, function ($a, $b) {
+        return $a['price'] <=> $b['price'];
+    });
+
+    return $all;
 }
 
 /**
