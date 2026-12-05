@@ -258,6 +258,7 @@ $_LANG['working'] = 'Working';
 $_LANG['are_you_sure'] = 'Are you sure?';
 $_LANG['confirm_delete'] = 'Delete {name}? This cannot be undone.';
 $_LANG['feature_disabled'] = 'This feature is not available on your product.';
+$_LANG['service_inactive'] = 'This service is not active, so it cannot be changed. Please contact support.';
 $_LANG['server_missing'] = 'This service has no Hetzner server attached yet. Please contact support.';
 $_LANG['request_failed'] = 'The request failed. Please try again.';
 $_LANG['session_expired'] = 'Your session expired. Reload the page and try again.';
