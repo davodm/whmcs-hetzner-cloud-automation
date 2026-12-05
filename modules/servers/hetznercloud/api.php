@@ -14,6 +14,10 @@ use WHMCS\Database\Capsule;
 
 require_once __DIR__ . '/storage.php';
 
+if (!defined('HETZNERCLOUD_MAX_RETRIES')) {
+    define('HETZNERCLOUD_MAX_RETRIES', 3);
+}
+
 if (!defined('HETZNERCLOUD_API_BASE')) {
     define('HETZNERCLOUD_API_BASE', 'https://api.hetzner.cloud/v1');
 }
@@ -216,6 +220,21 @@ function hetznercloud_Sleep($seconds)
 }
 
 /**
+ * Seconds to wait before retry number $attempt (0-based).
+ *
+ * Uses Retry-After when Hetzner sends it, otherwise exponential backoff.
+ * Capped so a hostile or broken header cannot stall a web request.
+ */
+function hetznercloud_RetryDelay($attempt, array $headers = [])
+{
+    $after = (string) ($headers['retry-after'] ?? '');
+
+    $delay = ctype_digit($after) ? (int) $after : 2 ** $attempt;
+
+    return max(1, min(10, $delay));
+}
+
+/**
  * Perform a request against the Hetzner Cloud API.
  *
  * @param array  $params WHMCS module params (used for the token)
@@ -224,7 +243,8 @@ function hetznercloud_Sleep($seconds)
  * @param array|null $body JSON body for write requests
  * @param array  $query  Query string parameters
  *
- * @return array{success:bool,code:int,data:array,message:string}
+ * @return array{success:bool,code:int,data:array,message:string,error_code?:string}
+ *         error_code is Hetzner's machine-readable error.code on failures
  */
 function hetznercloud_Request($params, $method, $path, $body = null, $query = [])
 {
@@ -246,10 +266,27 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
         $url .= (strpos($url, '?') === false ? '?' : '&') . http_build_query($query);
     }
 
-    $sent = hetznercloud_Send($method, $url, $token, $body);
-    $raw = $sent['raw'];
-    $code = $sent['code'];
-    $curlError = $sent['error'];
+    // Retry policy: 429 is always safe to retry (the request was refused, not
+    // run) and honours Retry-After. 5xx and connection failures are retried
+    // for GET only, because replaying a POST could create a second server.
+    $attempt = 0;
+
+    do {
+        $sent = hetznercloud_Send($method, $url, $token, $body);
+        $raw = $sent['raw'];
+        $code = $sent['code'];
+        $curlError = $sent['error'];
+
+        $retryable = $code === 429
+            || ($method === 'GET' && ($curlError !== '' || ($code >= 500 && $code <= 599)));
+
+        if (!$retryable || $attempt >= HETZNERCLOUD_MAX_RETRIES) {
+            break;
+        }
+
+        hetznercloud_Sleep(hetznercloud_RetryDelay($attempt, $sent['headers'] ?? []));
+        $attempt++;
+    } while (true);
 
     if ($curlError) {
         hetznercloud_LogCall("{$method} {$path}", $body, ['curl_error' => $curlError]);
@@ -275,6 +312,7 @@ function hetznercloud_Request($params, $method, $path, $body = null, $query = []
     return [
         'success' => false,
         'code' => $code,
+        'error_code' => (string) ($data['error']['code'] ?? ''),
         'data' => $data,
         'message' => hetznercloud_ErrorMessage($data, $code, $raw),
     ];
