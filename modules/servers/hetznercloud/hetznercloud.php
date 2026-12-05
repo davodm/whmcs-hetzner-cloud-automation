@@ -233,10 +233,21 @@ function hetznercloud_TerminateAccount($params)
         return 'Error: Server ID is missing.';
     }
 
-    $errors = [];
-
+    // Billable extras are removed first and the server last. If anything is
+    // left over we stop and report it: WHMCS then keeps the service so the
+    // admin sees the failure, instead of the extras being orphaned and billed.
     if (hetznercloud_Setting('terminate_cleanup', 'on') === 'on') {
         $errors = hetznercloud_DestroyResources($params);
+        $remaining = hetznercloud_RemainingResources($params);
+
+        if ($errors || $remaining) {
+            hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, [
+                'errors' => $errors,
+                'remaining' => $remaining,
+            ]);
+
+            return 'Error: cleanup incomplete, server kept. ' . implode('; ', array_merge($errors, $remaining));
+        }
     }
 
     $response = hetznercloud_Request($params, 'DELETE', "servers/{$serverId}");
@@ -257,10 +268,6 @@ function hetznercloud_TerminateAccount($params)
         } catch (\Exception $e) {
             // non fatal
         }
-    }
-
-    if ($errors) {
-        hetznercloud_LogCall('TerminateAccount/Cleanup', $params['serviceid'] ?? 0, $errors);
     }
 
     return 'success';
