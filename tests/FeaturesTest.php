@@ -136,6 +136,7 @@ final class FeaturesTest extends TestCase
     public function testRebuildDetachesMountedIsoFirst(): void
     {
         $this->api
+            ->on('GET images', [200, ['images' => [['id' => 9, 'name' => 'ubuntu-24.04', 'type' => 'system']]]])
             ->on('GET servers/555', [200, ['server' => ['id' => 555, 'iso' => ['name' => 'x']]]])
             ->on('POST servers/555/actions/detach_iso', $this->action(21, 'running'))
             ->on('GET actions/21', [200, ['action' => ['id' => 21, 'status' => 'success']]])
@@ -158,5 +159,33 @@ final class FeaturesTest extends TestCase
 
         $this->assertSame('poweron', $result['data'][0]['command']);
         $this->assertStringContainsString('sort=started', urldecode($this->api->calls[0]['query']));
+    }
+
+    public function testRebuildRefusesImagesOutsideThePublicCatalogue(): void
+    {
+        $this->api
+            ->on('GET images', [200, ['images' => [['id' => 9, 'name' => 'ubuntu-24.04', 'type' => 'system']]]])
+            ->on('POST servers/555/actions/rebuild', [201, ['action' => ['id' => 22, 'status' => 'running']]]);
+
+        $this->assertFalse(hetznercloud_Rebuild($this->params, '4242')['success']);
+        $this->assertNotContains('POST servers/555/actions/rebuild', $this->api->sequence());
+    }
+
+    public function testAttachIsoRefusesPrivateIso(): void
+    {
+        $this->api
+            ->on('GET servers/555', [200, ['server' => ['id' => 555, 'server_type' => ['architecture' => 'x86']]]])
+            ->on('GET isos', [200, ['isos' => [['id' => 5, 'name' => 'other.iso', 'type' => 'private', 'architecture' => 'x86']]]])
+            ->on('POST servers/555/actions/attach_iso', $this->action(20));
+
+        $this->assertFalse(hetznercloud_AttachIso($this->params, 'other.iso')['success']);
+        $this->assertNotContains('POST servers/555/actions/attach_iso', $this->api->sequence());
+    }
+
+    public function testModuleLogMasksPasswords(): void
+    {
+        \LastWall\HetznerCloud\Support\Env::log('x', [], ['root_password' => 'S3cret!', 'nested' => ['wss_url' => 'wss://h/t']]);
+
+        $this->assertSame(['S3cret!', 'wss://h/t'], $GLOBALS['HC_LOG_REPLACE']);
     }
 }

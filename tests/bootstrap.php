@@ -21,6 +21,7 @@ $capsule->setAsGlobal();
 if (!function_exists('logModuleCall')) {
     function logModuleCall($module, $action, $request, $response, $processed = '', $replace = [])
     {
+        $GLOBALS['HC_LOG_REPLACE'] = $replace;
     }
 }
 

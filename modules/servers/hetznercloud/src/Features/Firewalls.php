@@ -138,14 +138,43 @@ final class Firewalls extends Feature
                 $entry['port'] = $port;
             }
 
-            $ips = array_values(array_filter(array_map('trim', (array) ($rule['ips'] ?? $rule['source_ips'] ?? $rule['destination_ips'] ?? []))));
-            $ips = array_values(array_filter($ips, static fn (string $cidr): bool => (bool) preg_match('#^[0-9a-f:.]+/\d{1,3}$#i', $cidr)));
+            $ips = [];
+
+            foreach (array_filter(array_map('trim', (array) ($rule['ips'] ?? $rule['source_ips'] ?? $rule['destination_ips'] ?? []))) as $cidr) {
+                $normalised = self::normaliseCidr($cidr);
+
+                if ($normalised === null) {
+                    return Result::fail('Invalid IP address or CIDR: ' . $cidr);
+                }
+
+                $ips[] = $normalised;
+            }
+
+            // Only an empty field means "any address".
             $entry[$direction === 'in' ? 'source_ips' : 'destination_ips'] = $ips ?: ['0.0.0.0/0', '::/0'];
 
             $clean[] = $entry;
         }
 
         return $this->done($this->client->request('POST', "firewalls/{$firewallId}/actions/set_rules", ['rules' => $clean]));
+    }
+
+    /** A bare address means that one host (/32 or /128), never "anywhere". Null when invalid. */
+    private static function normaliseCidr(string $cidr): ?string
+    {
+        $parts = explode('/', $cidr, 2);
+        $v6 = str_contains($parts[0], ':');
+        $flag = $v6 ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4;
+
+        if (filter_var($parts[0], FILTER_VALIDATE_IP, $flag) === false) {
+            return null;
+        }
+
+        if (!isset($parts[1])) {
+            return $cidr . ($v6 ? '/128' : '/32');
+        }
+
+        return ctype_digit($parts[1]) && (int) $parts[1] <= ($v6 ? 128 : 32) ? $cidr : null;
     }
 
     public function apply(int|string $firewallId, bool $apply = true): Result

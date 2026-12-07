@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LastWall\HetznerCloud\Features;
 
+use LastWall\HetznerCloud\Catalog\Catalog;
 use LastWall\HetznerCloud\Resources\SshKeys;
 use LastWall\HetznerCloud\Support\Result;
 use LastWall\HetznerCloud\Support\Env;
@@ -66,8 +67,18 @@ final class ServerOps extends Feature
         return Result::ok(Env::t('password_reset_done'), ['password' => $password]);
     }
 
-    /** Rebuild from an image name or a snapshot/backup id. */
+    /** Rebuild from a public catalogue image (id or name). Snapshots and backups go through `Images::restore`. */
     public function rebuild(string $image): Result
+    {
+        if ($image === '' || !$this->inCatalogue($image)) {
+            return Result::fail(Env::t('select_os'));
+        }
+
+        return $this->rebuildFrom($image);
+    }
+
+    /** Rebuild from any image the caller has already authorised: a catalogue image or an owned snapshot/backup id. */
+    public function rebuildFrom(string $image): Result
     {
         $serverId = $this->serverId();
 
@@ -101,6 +112,17 @@ final class ServerOps extends Feature
         }
 
         return Result::ok(Env::t('rebuild_started'), ['password' => $password]);
+    }
+
+    private function inCatalogue(string $image): bool
+    {
+        foreach ((new Catalog($this->client))->images() as $entry) {
+            if ((string) $entry['id'] === $image || (string) $entry['name'] === $image) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function rescue(bool $enable, string $type = 'linux64'): Result

@@ -140,7 +140,7 @@ final class Images extends Feature
             return $this->refused();
         }
 
-        return (new ServerOps($this->client, $this->params))->rebuild((string) $imageId);
+        return (new ServerOps($this->client, $this->params))->rebuildFrom((string) $imageId);
     }
 
     public function backups(bool $enable): Result
@@ -172,11 +172,22 @@ final class Images extends Feature
         // ISOs are architecture specific; Hetzner would accept a mismatch and leave an unbootable disc.
         $architecture = (new ServerOps($this->client, $this->params))->server()['server_type']['architecture'] ?? null;
 
+        // Public ISOs only: a private ISO in a shared project may belong to another customer.
+        $match = null;
+
         foreach ((new Catalog($this->client))->isos() as $candidate) {
-            if (in_array($iso, [$candidate['name'], (string) $candidate['id']], true)
-                && $candidate['architecture'] && $architecture && $candidate['architecture'] !== $architecture) {
-                return Result::fail(Env::t('iso_arch_mismatch'));
+            if ($candidate['type'] === 'public' && in_array($iso, [$candidate['name'], (string) $candidate['id']], true)) {
+                $match = $candidate;
+                break;
             }
+        }
+
+        if ($match === null) {
+            return Result::fail('No ISO selected.');
+        }
+
+        if ($match['architecture'] && $architecture && $match['architecture'] !== $architecture) {
+            return Result::fail(Env::t('iso_arch_mismatch'));
         }
 
         // Hetzner detaches a previously mounted ISO by itself.

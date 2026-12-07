@@ -58,7 +58,7 @@ final class FeatureModulesTest extends TestCase
         $this->owned('firewalls', 7)->api->on('POST firewalls/7/actions/set_rules', $this->action(2));
 
         $result = hetznercloud_SetFirewallRules($this->params, 7, [
-            ['direction' => 'in', 'protocol' => 'tcp', 'port' => '22', 'ips' => ['10.0.0.0/8', 'garbage']],
+            ['direction' => 'in', 'protocol' => 'tcp', 'port' => '22', 'ips' => ['10.0.0.0/8']],
             ['direction' => 'in', 'protocol' => 'tcp', 'port' => 'abc'],
             ['direction' => 'in', 'protocol' => 'bogus'],
         ]);
@@ -67,6 +67,23 @@ final class FeatureModulesTest extends TestCase
         $body = end($this->api->calls)['body'];
         $this->assertCount(1, $body['rules']);
         $this->assertSame(['10.0.0.0/8'], $body['rules'][0]['source_ips']);
+    }
+
+    public function testFirewallBareAddressBecomesSingleHostAndGarbageIsRejected(): void
+    {
+        $this->owned('firewalls', 7)->api->on('POST firewalls/7/actions/set_rules', $this->action(2));
+
+        $ok = hetznercloud_SetFirewallRules($this->params, 7, [
+            ['direction' => 'in', 'protocol' => 'tcp', 'port' => '22', 'ips' => ['1.2.3.4', '2001:db8::1']],
+        ]);
+        $this->assertTrue($ok['success']);
+        $this->assertSame(['1.2.3.4/32', '2001:db8::1/128'], end($this->api->calls)['body']['rules'][0]['source_ips']);
+
+        foreach (['garbage', '1.2.3.4/33', '1.2.3.4/x'] as $bad) {
+            $this->assertFalse(hetznercloud_SetFirewallRules($this->params, 7, [
+                ['direction' => 'in', 'protocol' => 'tcp', 'port' => '22', 'ips' => [$bad]],
+            ])['success'], $bad);
+        }
     }
 
     public function testNetworkDeleteRefusesForeign(): void
