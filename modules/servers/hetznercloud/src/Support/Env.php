@@ -17,13 +17,26 @@ final class Env
             return;
         }
 
+        // logModuleCall masks literal strings, not patterns, so collect the secret values themselves.
+        $secrets = [];
+
+        foreach ([$request, $response] as $part) {
+            if (is_array($part)) {
+                array_walk_recursive($part, static function (mixed $value, mixed $key) use (&$secrets): void {
+                    if (in_array($key, ['root_password', 'password', 'wss_url'], true) && is_string($value) && $value !== '') {
+                        $secrets[] = $value;
+                    }
+                });
+            }
+        }
+
         logModuleCall(
             'hetznercloud',
             $action,
             is_scalar($request) ? (string) $request : json_encode($request),
             is_scalar($response) ? (string) $response : json_encode($response),
             '',
-            ['/Bearer\s+\S+/i']
+            $secrets
         );
     }
 
